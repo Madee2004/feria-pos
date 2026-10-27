@@ -1,6 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Store, PlusCircle, PackageCheck, Palette, Tag, Sliders, Sparkles } from 'lucide-react';
+import { 
+  Store, 
+  PlusCircle, 
+  PackageCheck, 
+  Palette, 
+  Tag, 
+  Sliders, 
+  Sparkles, 
+  User, 
+  LogOut, 
+  ShieldCheck 
+} from 'lucide-react';
 import { ThemeCustomizerModal } from './ThemeCustomizerModal';
+import { LoginModal } from './LoginModal';
 
 interface Props {
   activeTab: 'pos' | 'inventory' | 'add' | 'supplies' | 'categories' | 'bestsellers';
@@ -8,6 +20,13 @@ interface Props {
 }
 
 export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
+  // Estado para el modal de Login y usuario
+  const [isLoginOpen, setIsLoginOpen] = useState(false);
+  const [currentUser, setCurrentUser] = useState<string | null>(() => {
+    return localStorage.getItem('user_email');
+  });
+
+  // Estados para temas y personalización de marca
   const [theme, setTheme] = useState<string>(() => {
     return localStorage.getItem('app-theme') || 'sakura';
   });
@@ -22,6 +41,20 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
 
   const [isThemeModalOpen, setIsThemeModalOpen] = useState(false);
 
+  // Manejadores de Login/Logout
+  const handleLoginSuccess = (email: string, token: string) => {
+    localStorage.setItem('user_email', email);
+    localStorage.setItem('auth_token', token);
+    setCurrentUser(email);
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('user_email');
+    localStorage.removeItem('auth_token');
+    setCurrentUser(null);
+  };
+
+  // Efecto de cambio de tema CSS
   useEffect(() => {
     if (theme === 'custom') {
       const saved = localStorage.getItem('custom-theme-colors');
@@ -74,7 +107,8 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
         style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-card)' }}
       >
         <div className="max-w-6xl mx-auto px-3 sm:px-4 flex justify-between items-center h-14 sm:h-16 w-full">
-          {/* Logo y Nombre del Artista */}
+          
+          {/* 1. Logo y Nombre de la Marca */}
           <div className="flex items-center gap-2 shrink-0 min-w-0 pr-2">
             {brandLogo ? (
               <img 
@@ -87,7 +121,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
               <span className="text-xl sm:text-2xl select-none shrink-0">🎨</span>
             )}
             <h1 
-              className="font-extrabold text-base sm:text-xl tracking-tight truncate max-w-[130px] sm:max-w-[260px]" 
+              className="font-extrabold text-base sm:text-xl tracking-tight truncate max-w-[110px] sm:max-w-[200px]" 
               style={{ color: 'var(--accent)' }}
               title={brandName || 'FeriaPOS'}
             >
@@ -95,7 +129,9 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
             </h1>
           </div>
 
+          {/* 2. Selector de Temas + Menú Escritorio + Usuario / Login */}
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+            
             {/* Selector de Temas */}
             <div 
               className="flex items-center gap-1 rounded-xl sm:rounded-2xl px-2 py-1 border transition-colors"
@@ -105,7 +141,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
               <select
                 value={theme}
                 onChange={(e) => setTheme(e.target.value)}
-                className="text-[11px] sm:text-xs font-bold outline-none cursor-pointer max-w-[90px] sm:max-w-none transition-colors border-0"
+                className="text-[11px] sm:text-xs font-bold outline-none cursor-pointer max-w-[80px] sm:max-w-none transition-colors border-0"
                 style={{ backgroundColor: 'transparent', color: 'var(--text-primary)' }}
               >
                 <option value="sakura" style={optionStyle}>🌸 Sakura</option>
@@ -127,7 +163,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
             </div>
 
             {/* Menú de Escritorio */}
-            <nav className="hidden md:flex gap-1.5">
+            <nav className="hidden md:flex gap-1">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
@@ -135,17 +171,48 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
                   <button
                     key={item.id}
                     onClick={() => setActiveTab(item.id)}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer"
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer"
                     style={{
                       backgroundColor: isActive ? 'var(--accent)' : 'transparent',
                       color: isActive ? '#ffffff' : 'var(--text-muted)',
                     }}
                   >
-                    <Icon size={16} /> {item.label}
+                    <Icon size={15} /> {item.label}
                   </button>
                 );
               })}
             </nav>
+
+            {/* Estado de Usuario / Botón de Iniciar Sesión */}
+            <div className="border-l pl-2 sm:pl-3" style={{ borderColor: 'var(--border-card)' }}>
+              {currentUser ? (
+                <div className="flex items-center gap-1.5">
+                  <span 
+                    className="text-[11px] font-bold px-2 py-1 rounded-xl flex items-center gap-1 truncate max-w-[120px] sm:max-w-[160px]" 
+                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                    title={currentUser}
+                  >
+                    <User size={13} /> {currentUser.split('@')[0]}
+                  </span>
+                  <button
+                    onClick={handleLogout}
+                    title="Cerrar Sesión"
+                    className="p-1.5 rounded-xl text-red-500 hover:bg-red-500/10 cursor-pointer transition"
+                  >
+                    <LogOut size={15} />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setIsLoginOpen(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-white shadow-sm cursor-pointer transition"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                >
+                  <ShieldCheck size={15} /> <span className="hidden sm:inline">Iniciar Sesión</span>
+                </button>
+              )}
+            </div>
+
           </div>
         </div>
       </header>
@@ -177,13 +244,19 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
         })}
       </nav>
 
-      {/* Modal */}
+      {/* Modales */}
       <ThemeCustomizerModal
         isOpen={isThemeModalOpen}
         onClose={() => setIsThemeModalOpen(false)}
         onApplyTheme={(t) => setTheme(t)}
         onLogoChange={(newLogo) => setBrandLogo(newLogo)}
         onBrandNameChange={(newName) => setBrandName(newName)}
+      />
+
+      <LoginModal
+        isOpen={isLoginOpen}
+        onClose={() => setIsLoginOpen(false)}
+        onLoginSuccess={handleLoginSuccess}
       />
     </>
   );

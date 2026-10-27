@@ -107,3 +107,21 @@ export interface Sale {
   timestamp: string;
   syncedWithBackend: boolean;
 }
+
+export interface User {
+  id?: number;
+  email: string;
+  name: string;
+  role?: string;
+  createdAt?: string;
+}
+
+export interface AuthResponse {
+  accessToken: string;
+  user: User;
+}
+
+export interface LoginCredentials {
+  email: string;
+  password: string;
+}

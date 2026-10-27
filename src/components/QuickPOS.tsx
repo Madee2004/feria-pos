@@ -1,18 +1,37 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import type { Product, CartItem } from '../types';
 import { ScannerModal } from './ScannerModal';
-import { Camera, Trash2, CheckCircle2, Search, Plus, Minus, CreditCard, Banknote } from 'lucide-react';
+import { VisualSearchModal } from './VisualSearchModal';
+import { 
+  Camera, 
+  Trash2, 
+  CheckCircle2, 
+  Search, 
+  Plus, 
+  Minus, 
+  CreditCard, 
+  Banknote,
+  Sparkles
+} from 'lucide-react';
 
 export const QuickPOS: React.FC = () => {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [isVisualSearchOpen, setIsVisualSearchOpen] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<'efectivo' | 'qr'>('efectivo');
   const [searchTerm, setSearchTerm] = useState('');
   const [cashGiven, setCashGiven] = useState('');
 
   const products = useLiveQuery(() => db.products.toArray()) ?? [];
+
+  // useEffect que limpia el campo de efectivo si el usuario cambia a pago QR
+  useEffect(() => {
+    if (paymentMethod === 'qr') {
+      setCashGiven('');
+    }
+  }, [paymentMethod]);
 
   const addToCart = (product: Product) => {
     if (product.stock <= 0) {
@@ -115,23 +134,40 @@ export const QuickPOS: React.FC = () => {
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      {/* Columna Izquierda: Botón Escáner + Buscador + Catálogo Táctil con Fotos */}
+      {/* Columna Izquierda: Botones de Escaneo + Buscador + Catálogo Táctil con Fotos */}
       <div className="lg:col-span-2 space-y-4">
         <div className="flex flex-col sm:flex-row gap-2.5">
+          {/* Botón Escáner Código / SKU */}
           <button
             onClick={() => setIsScannerOpen(true)}
-            className="flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl font-bold text-white shadow-sm transition cursor-pointer"
+            className="flex items-center justify-center gap-2 px-4 py-3 rounded-2xl font-bold text-white shadow-sm transition cursor-pointer"
             style={{ backgroundColor: 'var(--accent)' }}
           >
-            <Camera size={20} />
-            Escanear Código / QR
+            <Camera size={18} />
+            Escanear SKU
           </button>
 
+          {/* Botón Búsqueda Visual por Foto */}
+          <button
+            type="button"
+            onClick={() => setIsVisualSearchOpen(true)}
+            className="flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl font-bold border transition cursor-pointer"
+            style={{
+              backgroundColor: 'var(--accent-soft)',
+              borderColor: 'var(--accent)',
+              color: 'var(--accent)',
+            }}
+          >
+            <Sparkles size={18} />
+            Búsqueda Visual
+          </button>
+
+          {/* Buscador por Texto */}
           <div className="relative flex-1">
             <Search size={16} className="absolute left-3.5 top-3.5" style={{ color: 'var(--text-muted)' }} />
             <input
               type="text"
-              placeholder="Buscar producto para venta manual..."
+              placeholder="Buscar por nombre, SKU o categoría..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full pl-10 pr-4 py-3 text-xs sm:text-sm rounded-2xl border outline-none transition"
@@ -230,10 +266,10 @@ export const QuickPOS: React.FC = () => {
               </button>
             )}
           </div>
-            {/*{cart.length === 0 && (*/}
+
           {cart.length === 0 ? (
             <p className="text-xs text-center py-10" style={{ color: 'var(--text-muted)' }}>
-              Escanea un código o toca un producto para agregarlo a la cuenta.
+              Escanea un código, toma una foto o toca un producto para agregarlo a la cuenta.
             </p>
           ) : (
             <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
@@ -359,10 +395,20 @@ export const QuickPOS: React.FC = () => {
         </div>
       </div>
 
+      {/* Modal de Escaneo de Código SKU / QR */}
       {isScannerOpen && (
         <ScannerModal
           onScanSuccess={handleScannedSku}
           onClose={() => setIsScannerOpen(false)}
+        />
+      )}
+
+      {/* Modal de Búsqueda Visual por Foto */}
+      {isVisualSearchOpen && (
+        <VisualSearchModal
+          products={products}
+          onSelectProduct={(product) => addToCart(product)}
+          onClose={() => setIsVisualSearchOpen(false)}
         />
       )}
     </div>

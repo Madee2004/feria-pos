@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie';
-import type { Product, Sale, CategoryConfig, MaterialSupply, Machinery } from '../types';
+import type { Product, Sale, CategoryConfig, MaterialSupply, Machinery, User } from '../types';
 
 export class InventoryDB extends Dexie {
   products!: Table<Product, number>;
@@ -7,6 +7,7 @@ export class InventoryDB extends Dexie {
   categories!: Table<CategoryConfig, number>;
   supplies!: Table<MaterialSupply, number>;
   machinery!: Table<Machinery, number>; // <-- Nueva tabla
+  users!: Table<User & { passwordHash: string }, number>;
 
   constructor() {
     super('FeriaInventarioDB');
@@ -16,7 +17,8 @@ export class InventoryDB extends Dexie {
       sales: '++id, timestamp, paymentMethod, syncedWithBackend',
       categories: '++id, &name',
       supplies: '++id, name, category, unit',
-      machinery: '++id, name, type'
+      machinery: '++id, name, type',
+      users: '++id, &email'
     });
   }
 }
