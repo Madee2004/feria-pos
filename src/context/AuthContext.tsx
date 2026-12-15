@@ -1,3 +1,4 @@
+
 import {
   createContext,
   useContext,
@@ -15,12 +16,16 @@ interface AuthContextValue {
   user: AuthUser | null;
   accessToken: string | null;
   login: (user: AuthUser, token: string) => void;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(
   undefined,
 );
+
+const API_URL = (
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
+).replace(/\/$/, '');
 
 function loadSession(): AuthSession | null {
   try {
@@ -73,12 +78,38 @@ export function AuthProvider({
     });
   };
 
-  const logout = () => {
-    localStorage.removeItem('auth_user');
-    localStorage.removeItem('auth_token');
-    localStorage.removeItem('user_email');
+  const logout = async (): Promise<void> => {
+    const token =
+      session?.accessToken ??
+      localStorage.getItem('auth_token');
 
-    setSession(null);
+    try {
+      if (token) {
+        const response = await fetch(`${API_URL}/auth/logout`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+
+        if (!response.ok) {
+          console.error(
+            `No se pudo registrar la salida: HTTP ${response.status}`,
+          );
+        }
+      }
+    } catch (error) {
+      console.error(
+        'Error al registrar la salida en el servidor:',
+        error,
+      );
+    } finally {
+      localStorage.removeItem('auth_user');
+      localStorage.removeItem('auth_token');
+      localStorage.removeItem('user_email');
+
+      setSession(null);
+    }
   };
 
   return (

@@ -7,9 +7,13 @@ import { AppModule } from './app.module.js';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
+
   const allowedOrigins = [
     'http://localhost:5173',
     'http://127.0.0.1:5173',
+    'http://localhost:8081',
+    'http://localhost:8082',
+    'https://feria-pos-one.vercel.app',
     ...(process.env.FRONTEND_URL ?? '')
       .split(',')
       .map(origin => origin.trim())
@@ -17,10 +21,11 @@ async function bootstrap() {
   ];
 
   app.enableCors({
-    origin: allowedOrigins,
+    origin: [...new Set(allowedOrigins)],
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   });
+
 
   app.useGlobalPipes(
     new ValidationPipe({

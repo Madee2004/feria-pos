@@ -24,6 +24,35 @@ export class UsersService {
     });
   }
 
+  async findByIdentifier(identifier: string): Promise<User | null> {
+    const value = identifier.trim().toLowerCase();
+    return this.userRepository.findOne({ where: [{ email: value }, { username: value }] });
+  }
+
+  async findByUsername(username: string): Promise<User | null> {
+    return this.userRepository.findOne({ where: { username: username.trim().toLowerCase() } });
+  }
+
+  // Incremento atómico para peticiones concurrentes.
+  async registerFailedLogin(id: number): Promise<User | null> {
+    await this.userRepository.query(`
+      UPDATE users SET
+        "failedLoginAttempts" = CASE
+          WHEN "lockedUntil" IS NOT NULL AND "lockedUntil" <= NOW() THEN 1
+          ELSE "failedLoginAttempts" + 1 END,
+        "lockedUntil" = CASE
+          WHEN (CASE WHEN "lockedUntil" IS NOT NULL AND "lockedUntil" <= NOW() THEN 1
+                ELSE "failedLoginAttempts" + 1 END) >= 3
+          THEN NOW() + INTERVAL '15 minutes' ELSE NULL END
+      WHERE id = $1 AND ("lockedUntil" IS NULL OR "lockedUntil" <= NOW())
+    `, [id]);
+    return this.findById(id);
+  }
+
+  async resetFailedLogin(id: number): Promise<void> {
+    await this.userRepository.update(id, { failedLoginAttempts: 0, lockedUntil: null });
+  }
+
   async create(userData: Partial<User>): Promise<User> {
     const user = this.userRepository.create({
       ...userData,

@@ -8,6 +8,7 @@ import { MailModule } from './mail/mail.module.js';
 import { User } from './users/user.entity.js';
 import { Product } from './products/product.entity.js';
 import { VerificationCode } from './auth/verification-code.entity.js';
+import { AccessLog } from './auth/access-log.entity.js';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { VerificationCode } from './auth/verification-code.entity.js';
           User,
           Product,
           VerificationCode,
+          AccessLog,
         ],
         synchronize: false,
         ssl: {

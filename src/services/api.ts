@@ -102,11 +102,11 @@ async function authRequest<T>(
 }
 
 export function loginUser(
-  email: string,
+  identifier: string,
   password: string,
 ): Promise<LoginResponse> {
   return authRequest<LoginResponse>('login', {
-    email,
+    identifier: identifier.trim(),
     password,
   });
 }

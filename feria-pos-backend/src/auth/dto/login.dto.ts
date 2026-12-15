@@ -1,15 +1,5 @@
-
-import {
-  IsEmail,
-  IsNotEmpty,
-  IsString,
-} from 'class-validator';
-
+import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 export class LoginDto {
-  @IsEmail()
-  email: string;
-
-  @IsString()
-  @IsNotEmpty()
-  password: string;
+  @IsString() @IsNotEmpty() @MaxLength(254) identifier!: string;
+  @IsString() @IsNotEmpty() password!: string;
 }

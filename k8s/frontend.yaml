@@ -1,0 +1,34 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: feria-frontend
+  namespace: feria-pos
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: feria-frontend
+  template:
+    metadata:
+      labels:
+        app: feria-frontend
+    spec:
+      containers:
+        - name: frontend
+          image: feria-inventario-frontend:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: feria-frontend
+  namespace: feria-pos
+spec:
+  selector:
+    app: feria-frontend
+  ports:
+    - port: 80
+      targetPort: 80
+  type: ClusterIP

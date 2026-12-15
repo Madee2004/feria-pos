@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: feria-backend
+  namespace: feria-pos
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: feria-backend
+  template:
+    metadata:
+      labels:
+        app: feria-backend
+    spec:
+      containers:
+        - name: backend
+          image: feria-inventario-backend:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 3000
+          envFrom:
+            - secretRef:
+                name: feria-backend-env
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: feria-backend
+  namespace: feria-pos
+spec:
+  selector:
+    app: feria-backend
+  ports:
+    - port: 3000
+      targetPort: 3000
+  type: ClusterIP 

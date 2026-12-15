@@ -15,6 +15,12 @@ export class RegisterDto {
   email: string;
 
   @IsString()
+  @MinLength(3)
+  @MaxLength(40)
+  @Matches(/^[a-zA-Z][a-zA-Z0-9_]*$/, { message: 'El usuario debe comenzar con letra y contener solo letras, números o guion bajo.' })
+  username: string;
+
+  @IsString()
   @IsNotEmpty()
   @MaxLength(100)
   name: string;

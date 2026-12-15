@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
-
+import { ReportsDashboard } from './components/ReportsDashboard';
 import { Navbar } from './components/Navbar';
 import { ProductForm } from './components/ProductForm';
 import { InventoryView } from './components/InventoryView';
@@ -18,6 +18,7 @@ type Tab =
   | 'supplies'
   | 'categories'
   | 'bestsellers'
+  | 'reports'
   | 'cloud';
 
 const pageTitles: Record<Tab, string> = {
@@ -26,6 +27,7 @@ const pageTitles: Record<Tab, string> = {
   add: 'Nuevo producto',
   supplies: 'Insumos',
   categories: 'Ajustes',
+  reports: 'Reportes',
   bestsellers: 'Best Sellers',
   cloud: 'Productos en Neon',
 };
@@ -170,6 +172,7 @@ function AppShell() {
             </Link>
           </div>
         )}
+        {activeTab === 'reports' && <ReportsDashboard />}
 
       </main>
     </div>

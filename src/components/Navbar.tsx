@@ -9,7 +9,8 @@ import {
   Sparkles,
   User,
   LogOut,
-  ShieldCheck
+  ShieldCheck,
+  BarChart3
 } from 'lucide-react';
 import { ThemeCustomizerModal } from './ThemeCustomizerModal';
 import { LoginModal } from './LoginModal';
@@ -23,6 +24,7 @@ type NavbarTab =
   | 'add'
   | 'supplies'
   | 'categories'
+  | 'reports'
   | 'bestsellers'
   | 'cloud';
 
@@ -48,8 +50,8 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
     login(authenticatedUser, token);
   };
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
   };
 
 
@@ -106,6 +108,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
     { id: 'add' as const, label: 'Nuevo', icon: PlusCircle },
     { id: 'supplies' as const, label: 'Insumos', icon: Tag },
     { id: 'categories' as const, label: 'Ajustes', icon: Sliders },
+    { id: 'reports' as const, label: 'Reportes', icon: BarChart3 },
     { id: 'bestsellers' as const, label: 'Best Sellers', icon: Sparkles },
   ];
 

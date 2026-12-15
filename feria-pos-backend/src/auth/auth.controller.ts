@@ -1,77 +1,37 @@
-
-import {
-  Controller,
-  Post,
-  Body,
-  HttpCode,
-  HttpStatus,
-} from '@nestjs/common';
-
-import {
-  ApiTags,
-  ApiOperation,
-  ApiResponse,
-  ApiBody,
-} from '@nestjs/swagger';
-
+import { Controller, Post, Body, HttpCode, HttpStatus, Req, UseGuards } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBody, ApiBearerAuth } from '@nestjs/swagger';
+import type { Request } from 'express';
 import { AuthService } from './auth.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { TurnstileService } from './turnstile.service.js';
-
+import { JwtAuthGuard } from './jwt-auth.guard.js';
+function metadata(req: Request) {
+  // req.ip requiere configurar trust proxy solo para los proxies conocidos.
+  return { ip: req.ip ?? null, browser: req.get('user-agent') ?? null };
+}
 @ApiTags('Autenticación')
 @Controller('auth')
 export class AuthController {
-  constructor(
-    private readonly authService: AuthService,
-    private readonly turnstileService: TurnstileService,
-  ) { }
-
-  @Post('register')
-  @ApiOperation({
-    summary: 'Registrar un nuevo usuario',
-  })
-  @ApiBody({ type: RegisterDto })
-  @ApiResponse({
-    status: 201,
-    description: 'Usuario registrado correctamente.',
-  })
-  @ApiResponse({
-    status: 400,
-    description: 'Datos de registro inválidos.',
-  })
-  @ApiResponse({
-    status: 409,
-    description: 'El correo ya está registrado.',
-  })
+  constructor(private readonly authService: AuthService, private readonly turnstileService: TurnstileService) {}
+  @Post('register') @ApiOperation({ summary: 'Registrar un nuevo usuario' }) @ApiBody({ type: RegisterDto })
+  @ApiResponse({ status: 201, description: 'Usuario registrado correctamente.' })
   async register(@Body() body: RegisterDto) {
     await this.turnstileService.verify(body.turnstileToken);
-
-    return this.authService.register(
-      body.email,
-      body.name,
-      body.password,
-    );
+    return this.authService.register(body.email, body.name, body.password, body.username);
   }
-
-  @Post('login')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Iniciar sesión',
-  })
-  @ApiBody({ type: LoginDto })
-  @ApiResponse({
-    status: 200,
-    description: 'Inicio de sesión correcto.',
-  })
-  @ApiResponse({
-    status: 401,
-    description: 'Credenciales incorrectas.',
-  })
-  async login(@Body() body: LoginDto) {
-    return this.authService.login(
-      body.email,
-      body.password,
-    );
+  @Post('login') @HttpCode(HttpStatus.OK) @ApiOperation({ summary: 'Iniciar sesión' }) @ApiBody({ type: LoginDto })
+  async login(@Body() body: LoginDto, @Req() req: Request) {
+    const { ip, browser } = metadata(req);
+    return this.authService.login(body.identifier, body.password, ip, browser);
+  }
+  @Post('logout') @HttpCode(HttpStatus.OK) @UseGuards(JwtAuthGuard) @ApiBearerAuth()
+  @ApiOperation({ summary: 'Registrar salida de sesión' })
+  async logout(@Req() req: Request & { user?: { id?: number; userId?: number; sub?: number; sessionId?: string } }) {
+    const { ip, browser } = metadata(req);
+    const user = req.user;
+    const id = user?.id ?? user?.userId ?? user?.sub;
+    if (!id) return { message: 'No se pudo identificar la sesión.' };
+    return this.authService.logout(id, user?.sessionId, ip, browser);
   }
 }

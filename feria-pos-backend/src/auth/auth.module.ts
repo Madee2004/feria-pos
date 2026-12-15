@@ -21,12 +21,14 @@ import { PasswordRecoveryService } from './password-recovery.service.js';
 import { PasswordRecoveryController } from './password-recovery.controller.js';
 
 import { TurnstileService } from './turnstile.service.js';
+import { AccessLog } from './access-log.entity.js';
+import { AccessLogService } from './access-log.service.js';
 
 @Module({
   imports: [
     UsersModule,
     MailModule,
-    TypeOrmModule.forFeature([VerificationCode]),
+    TypeOrmModule.forFeature([VerificationCode, AccessLog]),
     PassportModule.register({
       defaultStrategy: 'jwt',
     }),
@@ -63,6 +65,7 @@ import { TurnstileService } from './turnstile.service.js';
     EmailActivationService,
     PasswordRecoveryService,
     TurnstileService,
+    AccessLogService,
   ],
   exports: [
     AuthService,
