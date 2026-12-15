@@ -1,8 +1,15 @@
+import { useAuth } from '../context/AuthContext';
 import React, { useState, useEffect } from 'react';
+import { FileUp } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import type { Product, ProductAttribute } from '../types';
 import { CostCalculatorModal } from './CostCalculatorModal';
+import type { ImportedProductInput } from '../types';
+import { ImportProductsModal } from './ImportProductsModal';
+import { ProductAttributeFilters, matchesAttributeFilters } from './ProductAttributeFilters';
+import type { AttributeFilter } from './ProductAttributeFilters';
+import { syncPendingProducts } from '../services/productSync';
 import {
     Search,
     Trash2,
@@ -18,7 +25,9 @@ import {
 } from 'lucide-react';
 
 export const InventoryView: React.FC = () => {
+    const { user, accessToken } = useAuth();
     const [searchTerm, setSearchTerm] = useState('');
+    const [attributeFilters, setAttributeFilters] = useState<AttributeFilter[]>([]);
     const [selectedCategory, setSelectedCategory] = useState('Todas');
 
     const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -29,36 +38,69 @@ export const InventoryView: React.FC = () => {
 
     const [isCalculatorOpen, setIsCalculatorOpen] = useState(false);
 
-    const products = useLiveQuery(() => db.products.toArray()) ?? [];
+    const ownerId = user?.id;
+
+    const products = useLiveQuery(
+        () =>
+            ownerId === undefined
+                ? []
+                : db.products.where('ownerId').equals(ownerId).toArray(),
+        [ownerId]
+    ) ?? [];
     const categories = useLiveQuery(() => db.categories.toArray()) ?? [];
 
-    const currentCategoryConfig = categories.find((c) => c.name === editingProduct?.category);
+    const currentCategoryConfig = categories.find(
+        (c) =>
+            c.name.trim().toLowerCase() ===
+            editingProduct?.category?.trim().toLowerCase()
+    );
+
+    const [isImportOpen, setIsImportOpen] = useState(false);
 
     useEffect(() => {
-        if (editingProduct) {
-            const catConfig = categories.find((c) => c.name === editingProduct.category);
-            const standardKeys = new Set(catConfig?.fields.map((f) => f.name) || []);
+        setEditingProduct(null);
+        setIsImportOpen(false);
+    }, [user?.id]);
 
-            const catAttrs: Record<string, string> = {};
-            const customAttrs: ProductAttribute[] = [];
+    useEffect(() => {
+        if (!editingProduct) return;
 
-            (editingProduct.attributes || []).forEach((attr) => {
-                if (standardKeys.has(attr.name)) {
-                    catAttrs[attr.name] = attr.value;
-                } else {
-                    customAttrs.push(attr);
-                }
-            });
+        const catConfig = categories.find(
+            (c) =>
+                c.name.trim().toLowerCase() ===
+                editingProduct.category.trim().toLowerCase()
+        );
 
-            catConfig?.fields.forEach((f) => {
-                if (!catAttrs[f.name]) {
-                    catAttrs[f.name] = f.defaultValue || (f.options && f.options.length > 0 ? f.options[0] : '');
-                }
-            });
+        const standardKeys = new Set(
+            catConfig?.fields.map((f) => f.name) || []
+        );
 
-            setEditCategoryAttrs(catAttrs);
-            setEditCustomAttrs(customAttrs);
-        }
+        const catAttrs: Record<string, string> = {};
+        const customAttrs: ProductAttribute[] = [];
+
+        // Recuperar atributos existentes del producto
+        (editingProduct.attributes || []).forEach((attr) => {
+            if (standardKeys.has(attr.name)) {
+                catAttrs[attr.name] = attr.value;
+            } else {
+                customAttrs.push(attr);
+            }
+        });
+
+        // Inicializar las propiedades de la categoría
+        catConfig?.fields.forEach((field) => {
+            if (catAttrs[field.name] === undefined) {
+                catAttrs[field.name] =
+                    field.defaultValue ||
+                    (field.options && field.options.length > 0
+                        ? field.options[0]
+                        : '');
+            }
+        });
+
+        setEditCategoryAttrs(catAttrs);
+        setEditCustomAttrs(customAttrs);
+
     }, [editingProduct?.id, editingProduct?.category, categories]);
 
     const handleCategoryChangeInEdit = (newCatName: string) => {
@@ -97,6 +139,10 @@ export const InventoryView: React.FC = () => {
 
     const handleSaveProductEdit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (!user || !editingProduct?.id) {
+            alert('Debes iniciar sesión para editar productos.');
+            return;
+        }
         if (!editingProduct || !editingProduct.id) return;
 
         const mergedAttributes: ProductAttribute[] = [
@@ -104,42 +150,178 @@ export const InventoryView: React.FC = () => {
             ...editCustomAttrs,
         ];
 
+
         try {
-            await db.products.update(editingProduct.id, {
-                name: editingProduct.name,
-                category: editingProduct.category,
-                costPrice: Number(editingProduct.costPrice) || 0,
-                salePrice: Number(editingProduct.salePrice) || 0,
-                stock: Number(editingProduct.stock) || 0,
-                minStockAlert: Number(editingProduct.minStockAlert) || 2,
-                sku: editingProduct.sku.trim(),
-                imageUrl: editingProduct.imageUrl || undefined,
-                attributes: mergedAttributes,
+            const productId = editingProduct.id;
+            const ownerId = user.id;
+
+            await db.transaction('rw', db.products, async () => {
+                const existing = await db.products.get(productId);
+
+                if (!existing || existing.ownerId !== ownerId) {
+                    throw new Error('Producto inexistente o no autorizado.');
+                }
+
+                const updated = await db.products.update(productId, {
+                    name: editingProduct.name.trim(),
+                    category: editingProduct.category,
+                    costPrice: Number(editingProduct.costPrice),
+                    salePrice: Number(editingProduct.salePrice),
+                    stock: Number(editingProduct.stock),
+                    minStockAlert: Number(editingProduct.minStockAlert),
+                    sku: editingProduct.sku.trim(),
+                    imageUrl: editingProduct.imageUrl || undefined,
+                    attributes: mergedAttributes,
+                    syncStatus: 'pending',
+                    updatedAt: new Date().toISOString(),
+                });
+
+                if (updated !== 1) {
+                    throw new Error('No se pudo actualizar el producto.');
+                }
             });
+
             setEditingProduct(null);
         } catch (error) {
             console.error(error);
-            alert('Error al actualizar el producto (verifica que el SKU no esté duplicado).');
+            alert('No se pudo actualizar el producto. Verifica los datos y el SKU.');
+        }
+
+    };
+
+
+    const handleQuickStockChange = async (
+        productId: number,
+        _currentStock: number,
+        delta: number
+    ) => {
+        if (!user) return;
+
+        try {
+            await db.transaction('rw', db.products, async () => {
+                const product = await db.products.get(productId);
+
+                if (!product || product.ownerId !== user.id) {
+                    throw new Error('Producto inexistente o no autorizado.');
+                }
+
+                const nextStock = Math.max(0, product.stock + delta);
+
+                await db.products.update(productId, {
+                    stock: nextStock,
+                    syncStatus: 'pending',
+                    updatedAt: new Date().toISOString(),
+                });
+            });
+        } catch (error) {
+            console.error(error);
+            alert('No se pudo actualizar el stock.');
         }
     };
 
-    const handleQuickStockChange = async (productId: number, currentStock: number, delta: number) => {
-        const nextStock = Math.max(0, currentStock + delta);
-        await db.products.update(productId, { stock: nextStock });
-    };
+
 
     const handleDelete = async (id: number, name: string) => {
-        if (confirm(`¿Estás segura de eliminar "${name}" del inventario?`)) {
-            await db.products.delete(id);
+        if (!user) return;
+
+        if (!confirm(`¿Eliminar "${name}" del inventario?`)) {
+            return;
+        }
+
+        try {
+            await db.transaction('rw', db.products, async () => {
+                const product = await db.products.get(id);
+
+                if (!product || product.ownerId !== user.id) {
+                    throw new Error('Producto inexistente o no autorizado.');
+                }
+
+                if (product.serverId != null) {
+                    throw new Error(
+                        'Este producto ya está sincronizado. Su eliminación estará disponible cuando implementemos la sincronización de borrados.'
+                    );
+                }
+
+                await db.products.delete(id);
+            });
+        } catch (error) {
+            console.error(error);
+            alert(error instanceof Error ? error.message : 'No se pudo eliminar el producto.');
         }
     };
 
+
+
+    const handleImportProducts = async (
+        items: ImportedProductInput[]
+    ) => {
+        if (!user) {
+            alert('Debes iniciar sesión para importar productos.');
+            return;
+        }
+
+        if (items.length === 0) return;
+
+        const ownerId = user.id;
+        const nowIso = new Date().toISOString();
+
+        try {
+            await db.transaction('rw', db.products, async () => {
+                for (const item of items) {
+                    const category = item.category || 'General';
+                    const prefix =
+                        category.substring(0, 3).toUpperCase() || 'PRD';
+
+                    const sku =
+                        item.sku?.trim() ||
+                        `${prefix}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+
+                    await db.products.add({
+                        ownerId,
+                        syncId: crypto.randomUUID(),
+                        syncStatus: 'pending',
+                        updatedAt: nowIso,
+                        createdAt: nowIso,
+                        name: item.name,
+                        category,
+                        costPrice: item.cost ?? 0,
+                        salePrice: item.price ?? 0,
+                        stock: item.stock ?? 0,
+                        minStockAlert: 2,
+                        sku,
+                        imageUrl: item.imageUrl || undefined,
+                        attributes: [],
+                    });
+                }
+            });
+
+            setIsImportOpen(false);
+            alert(`${items.length} productos importados localmente.`);
+        } catch (error) {
+            console.error('Error al importar productos:', error);
+            alert(
+                'No se pudo completar la importación. Verifica los SKU duplicados.'
+            );
+        }
+    };
+
+
     const filteredProducts = products.filter((p) => {
+        const term = searchTerm.toLowerCase();
+
         const matchesSearch =
-            p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            p.sku.toLowerCase().includes(searchTerm.toLowerCase());
-        const matchesCategory = selectedCategory === 'Todas' || p.category === selectedCategory;
-        return matchesSearch && matchesCategory;
+            p.name.toLowerCase().includes(term) ||
+            p.sku.toLowerCase().includes(term);
+
+        const matchesCategory =
+            selectedCategory === 'Todas' ||
+            p.category === selectedCategory;
+
+        return (
+            matchesSearch &&
+            matchesCategory &&
+            matchesAttributeFilters(p, attributeFilters)
+        );
     });
 
     const inputStyle: React.CSSProperties = {
@@ -147,6 +329,36 @@ export const InventoryView: React.FC = () => {
         borderColor: 'var(--border-card)',
         color: 'var(--text-primary)',
     };
+
+    const [isSyncing, setIsSyncing] = useState(false);
+
+    const handleSyncProducts = async () => {
+        if (!user || !accessToken || isSyncing) return;
+
+        setIsSyncing(true);
+
+        try {
+            const result = await syncPendingProducts(
+                user.id,
+                accessToken
+            );
+
+            alert(
+                `Sincronización finalizada.\n` +
+                `Enviados: ${result.uploaded}\n` +
+                `Descargados: ${result.downloaded}\n` +
+                `Actualizados localmente: ${result.updated}\n` +
+                `Errores: ${result.failed}\n\n` +
+                result.errors.slice(0, 5).join('\n')
+            );
+        } catch (error) {
+            console.error('Error de sincronización:', error);
+            alert('No se pudo completar la sincronización.');
+        } finally {
+            setIsSyncing(false);
+        }
+    };
+
 
     return (
         <div className="space-y-4 max-w-5xl mx-auto">
@@ -197,6 +409,34 @@ export const InventoryView: React.FC = () => {
                     ))}
                 </div>
             </div>
+
+            <div className="flex justify-end gap-2 flex-wrap">
+                <button
+                    type="button"
+                    onClick={handleSyncProducts}
+                    disabled={!user || !accessToken || isSyncing}
+                    className="px-4 py-2 rounded-xl bg-blue-600 text-white font-bold disabled:opacity-50"
+                >
+                    {isSyncing ? 'Sincronizando...' : 'Sincronizar productos'}
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setIsImportOpen(true)}
+                    disabled={!user}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer"
+                    style={{
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: 'var(--border-card)',
+                        color: 'var(--text-primary)',
+                    }}
+                >
+                    <FileUp size={15} style={{ color: 'var(--accent)' }} />
+                    Importar Productos
+                </button>
+            </div>
+
+            <ProductAttributeFilters products={products.filter((p) => selectedCategory === 'Todas' || p.category === selectedCategory)}
+                filters={attributeFilters} onChange={setAttributeFilters} />
 
             {/* Grid de Productos */}
             {filteredProducts.length === 0 ? (
@@ -361,25 +601,6 @@ export const InventoryView: React.FC = () => {
                         className="p-5 sm:p-6 rounded-3xl border shadow-2xl max-w-lg w-full space-y-4 my-auto max-h-[92vh] overflow-y-auto"
                         style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-card)' }}
                     >
-                        <div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div>
-                                    <label className="text-[11px] font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>
-                                        Nombre del producto:
-                                    </label>
-                                    <input
-                                        type="text"
-                                        required
-                                        value={editingProduct.name}
-                                        onChange={(e) => setEditingProduct({ ...editingProduct, name: e.target.value })}
-                                        className="w-full border rounded-xl p-2.5 text-xs font-bold outline-none"
-                                        style={inputStyle}
-                                    />
-                                </div>
-                            </div>
-
-                        </div>
                         <div className="flex justify-between items-center border-b pb-2.5" style={{ borderColor: 'var(--border-card)' }}>
                             <div>
                                 <h3 className="font-extrabold text-base sm:text-lg" style={{ color: 'var(--text-primary)' }}>
@@ -453,6 +674,17 @@ export const InventoryView: React.FC = () => {
                                     className="w-full border rounded-xl p-2.5 text-xs outline-none cursor-pointer"
                                     style={inputStyle}
                                 >
+                                    {editingProduct &&
+                                        !categories.some(
+                                            (c) =>
+                                                c.name.trim().toLowerCase() ===
+                                                editingProduct.category.trim().toLowerCase()
+                                        ) && (
+                                            <option value={editingProduct.category}>
+                                                {editingProduct.category} (sin configurar)
+                                            </option>
+                                        )}
+
                                     {categories.map((c) => (
                                         <option key={c.name} value={c.name} style={inputStyle}>
                                             {c.name}
@@ -660,6 +892,12 @@ export const InventoryView: React.FC = () => {
                     )}
                 </div>
             )}
+
+            <ImportProductsModal
+                isOpen={isImportOpen}
+                onClose={() => setIsImportOpen(false)}
+                onImportProducts={handleImportProducts}
+            />
         </div>
     );
 };

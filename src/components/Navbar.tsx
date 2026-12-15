@@ -1,30 +1,57 @@
 import React, { useEffect, useState } from 'react';
-import { 
-  Store, 
-  PlusCircle, 
-  PackageCheck, 
-  Palette, 
-  Tag, 
-  Sliders, 
-  Sparkles, 
-  User, 
-  LogOut, 
-  ShieldCheck 
+import {
+  Store,
+  PlusCircle,
+  PackageCheck,
+  Palette,
+  Tag,
+  Sliders,
+  Sparkles,
+  User,
+  LogOut,
+  ShieldCheck
 } from 'lucide-react';
 import { ThemeCustomizerModal } from './ThemeCustomizerModal';
 import { LoginModal } from './LoginModal';
+import { useAuth } from '../context/AuthContext';
+import type { AuthUser } from '../services/api';
+
+
+type NavbarTab =
+  | 'pos'
+  | 'inventory'
+  | 'add'
+  | 'supplies'
+  | 'categories'
+  | 'bestsellers'
+  | 'cloud';
 
 interface Props {
-  activeTab: 'pos' | 'inventory' | 'add' | 'supplies' | 'categories' | 'bestsellers';
-  setActiveTab: (tab: 'pos' | 'inventory' | 'add' | 'supplies' | 'categories' | 'bestsellers') => void;
+  activeTab: NavbarTab;
+  setActiveTab: (tab: NavbarTab) => void;
 }
+
 
 export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
   // Estado para el modal de Login y usuario
+
   const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const [currentUser, setCurrentUser] = useState<string | null>(() => {
-    return localStorage.getItem('user_email');
-  });
+
+  const { user, login, logout } = useAuth();
+
+  const currentUser = user?.email ?? null;
+
+  const handleLoginSuccess = (
+    authenticatedUser: AuthUser,
+    token: string,
+  ) => {
+    login(authenticatedUser, token);
+  };
+
+  const handleLogout = () => {
+    logout();
+  };
+
 
   // Estados para temas y personalización de marca
   const [theme, setTheme] = useState<string>(() => {
@@ -41,19 +68,6 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
 
   const [isThemeModalOpen, setIsThemeModalOpen] = useState(false);
 
-  // Manejadores de Login/Logout
-  const handleLoginSuccess = (email: string, token: string) => {
-    localStorage.setItem('user_email', email);
-    localStorage.setItem('auth_token', token);
-    setCurrentUser(email);
-  };
-
-  const handleLogout = () => {
-    localStorage.removeItem('user_email');
-    localStorage.removeItem('auth_token');
-    setCurrentUser(null);
-  };
-
   // Efecto de cambio de tema CSS
   useEffect(() => {
     if (theme === 'custom') {
@@ -69,7 +83,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
           root.style.setProperty('--text-muted', colors.textMuted);
           root.style.setProperty('--accent', colors.accent);
           root.style.setProperty('--accent-soft', colors.accentSoft);
-        } catch {}
+        } catch { }
       }
     } else {
       const root = document.documentElement;
@@ -102,26 +116,26 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
 
   return (
     <>
-      <header 
+      <header
         className="border-b sticky top-0 z-40 w-full transition-colors duration-200 backdrop-blur-md overflow-hidden"
         style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-card)' }}
       >
         <div className="max-w-6xl mx-auto px-3 sm:px-4 flex justify-between items-center h-14 sm:h-16 w-full">
-          
+
           {/* 1. Logo y Nombre de la Marca */}
           <div className="flex items-center gap-2 shrink-0 min-w-0 pr-2">
             {brandLogo ? (
-              <img 
-                src={brandLogo} 
-                alt="Logo" 
+              <img
+                src={brandLogo}
+                alt="Logo"
                 className="w-9 h-9 sm:w-10 sm:h-10 object-contain rounded-xl border p-0.5 shadow-2xs shrink-0"
                 style={{ borderColor: 'var(--border-card)', backgroundColor: 'var(--bg-card)' }}
               />
             ) : (
               <span className="text-xl sm:text-2xl select-none shrink-0">🎨</span>
             )}
-            <h1 
-              className="font-extrabold text-base sm:text-xl tracking-tight truncate max-w-[110px] sm:max-w-[200px]" 
+            <h1
+              className="font-extrabold text-base sm:text-xl tracking-tight truncate max-w-[110px] sm:max-w-[200px]"
               style={{ color: 'var(--accent)' }}
               title={brandName || 'FeriaPOS'}
             >
@@ -131,9 +145,9 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
 
           {/* 2. Selector de Temas + Menú Escritorio + Usuario / Login */}
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-            
+
             {/* Selector de Temas */}
-            <div 
+            <div
               className="flex items-center gap-1 rounded-xl sm:rounded-2xl px-2 py-1 border transition-colors"
               style={{ borderColor: 'var(--border-card)', backgroundColor: 'var(--bg-main)' }}
             >
@@ -187,8 +201,8 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
             <div className="border-l pl-2 sm:pl-3" style={{ borderColor: 'var(--border-card)' }}>
               {currentUser ? (
                 <div className="flex items-center gap-1.5">
-                  <span 
-                    className="text-[11px] font-bold px-2 py-1 rounded-xl flex items-center gap-1 truncate max-w-[120px] sm:max-w-[160px]" 
+                  <span
+                    className="text-[11px] font-bold px-2 py-1 rounded-xl flex items-center gap-1 truncate max-w-[120px] sm:max-w-[160px]"
                     style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
                     title={currentUser}
                   >
@@ -218,7 +232,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
       </header>
 
       {/* Dock Inferior Móvil */}
-      <nav 
+      <nav
         className="md:hidden fixed bottom-0 left-0 right-0 z-50 border-t backdrop-blur-lg px-1 py-1 flex justify-around items-center shadow-lg transition-colors w-full"
         style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-card)' }}
       >

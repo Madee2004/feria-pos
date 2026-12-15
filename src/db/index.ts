@@ -11,7 +11,7 @@ export class InventoryDB extends Dexie {
 
   constructor() {
     super('FeriaInventarioDB');
-    
+
     this.version(8).stores({
       products: '++id, &sku, name, category, stock',
       sales: '++id, timestamp, paymentMethod, syncedWithBackend',
@@ -20,6 +20,74 @@ export class InventoryDB extends Dexie {
       machinery: '++id, name, type',
       users: '++id, &email'
     });
+
+    this.version(9).stores({
+      products:
+        '++id, &sku, &syncId, serverId, syncStatus, name, category, stock',
+      sales:
+        '++id, timestamp, paymentMethod, syncedWithBackend',
+      categories:
+        '++id, &name',
+      supplies:
+        '++id, name, category, unit',
+      machinery:
+        '++id, name, type',
+      users:
+        '++id, &email',
+    }).upgrade(async (tx) => {
+      const products = tx.table<Product, number>('products');
+
+      await products.toCollection().modify((product) => {
+        if (!product.syncId) {
+          product.syncId = crypto.randomUUID();
+        }
+
+        if (!product.syncStatus) {
+          product.syncStatus = 'pending';
+        }
+
+        if (!product.updatedAt) {
+          product.updatedAt =
+            product.createdAt || new Date().toISOString();
+        }
+      });
+    });
+
+    this.version(10).stores({
+      products:
+        '++id, &syncId, serverId, syncStatus, ownerId, &[ownerId+sku], name, category, stock',
+      sales:
+        '++id, timestamp, paymentMethod, syncedWithBackend',
+      categories:
+        '++id, &name',
+      supplies:
+        '++id, name, category, unit',
+      machinery:
+        '++id, name, type',
+      users:
+        '++id, &email',
+    });
+
+
+    this.version(11).stores({
+      products:
+        '++id, &syncId, serverId, syncStatus, ownerId, &[ownerId+sku], name, category, stock',
+      sales:
+        '++id, timestamp, paymentMethod, syncedWithBackend',
+      categories:
+        '++id, &name',
+      supplies:
+        '++id, name, category, unit',
+      machinery:
+        '++id, name, type',
+      users:
+        '++id, &email',
+    }).upgrade(async (tx) => {
+      await tx.table('products').clear();
+    });
+
+
+
   }
 }
 

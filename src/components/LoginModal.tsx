@@ -1,96 +1,246 @@
-import React, { useState } from 'react';
-import { X, Lock, Mail, User as UserIcon, ShieldCheck, ArrowRight, Eye, EyeOff } from 'lucide-react';
-import { db } from '../db';
+import React, { useRef, useState } from 'react';
+import {
+  X, Lock, Mail, User as UserIcon, ShieldCheck,
+  ArrowRight, Eye, EyeOff, AlertCircle, Loader2,
+  KeyRound, RefreshCw, CheckCircle2,
+} from 'lucide-react';
+import {
+  Turnstile,
+  type TurnstileInstance,
+} from '@marsidev/react-turnstile';
+import {
+  loginUser,
+  registerUser,
+  requestVerificationCode,
+  verifyEmail,
+  forgotPassword,
+  resetPassword,
+} from '../services/api';
+import type { AuthUser } from '../services/api';
+
+type AuthView = 'login' | 'register' | 'verify' | 'forgot' | 'reset';
+
 
 interface Props {
   isOpen: boolean;
   onClose: () => void;
-  onLoginSuccess: (email: string, token: string) => void;
+  onLoginSuccess: (user: AuthUser, token: string) => void;
 }
 
-export const LoginModal: React.FC<Props> = ({ isOpen, onClose, onLoginSuccess }) => {
-  const [isRegistering, setIsRegistering] = useState(false);
+const SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY as
+  | string
+  | undefined;
+
+export const LoginModal: React.FC<Props> = ({
+  isOpen,
+  onClose,
+  onLoginSuccess,
+}) => {
+  const [view, setView] = useState<AuthView>('login');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [captchaToken, setCaptchaToken] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [failedAttempts, setFailedAttempts] = useState(0);
-  const [isBlocked, setIsBlocked] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const turnstileRef = useRef<TurnstileInstance>(null);
 
-  if (!isOpen) return null;
+  const passwordStrength = [
+    password.length >= 8,
+    /[a-z]/.test(password),
+    /[A-Z]/.test(password),
+    /[0-9]/.test(password),
+    /[^A-Za-z0-9]/.test(password),
+  ].filter(Boolean).length * 20;
 
-  const getPasswordStrength = (pass: string) => {
-    if (!pass) return { label: 'Sin contraseña', color: '#9ca3af', percent: 0 };
-    let score = 0;
-    if (pass.length >= 8) score++;
-    if (/[A-Z]/.test(pass)) score++;
-    if (/[0-9]/.test(pass)) score++;
-    if (/[^A-Za-z0-9]/.test(pass)) score++;
+  const strengthLabel =
+    passwordStrength <= 20 ? 'Muy débil' :
+      passwordStrength <= 40 ? 'Débil' :
+        passwordStrength <= 60 ? 'Regular' :
+          passwordStrength <= 80 ? 'Buena' :
+            'Segura';
 
-    if (score <= 1) return { label: 'Débil', color: '#ef4444', percent: 25 };
-    if (score === 2) return { label: 'Media', color: '#f59e0b', percent: 50 };
-    if (score === 3) return { label: 'Fuerte', color: '#10b981', percent: 75 };
-    return { label: 'Muy Fuerte', color: '#059669', percent: 100 };
+  const strengthColor =
+    passwordStrength <= 20 ? '#ef4444' :
+      passwordStrength <= 40 ? '#f97316' :
+        passwordStrength <= 60 ? '#eab308' :
+          passwordStrength <= 80 ? '#84cc16' :
+            '#22c55e';
+
+  const titles: Record<AuthView, string> = {
+    login: 'Iniciar Sesión',
+    register: 'Crear Cuenta',
+    verify: 'Verificar Correo',
+    forgot: 'Recuperar Contraseña',
+    reset: 'Nueva Contraseña',
   };
 
-  const strength = getPasswordStrength(password);
+  const changeView = (next: AuthView) => {
+    setView(next);
+    setError('');
+    setMessage('');
+    setPassword('');
+    setCode('');
+    setCaptchaToken('');
+    setShowPassword(false);
+  };
+
+  const validatePassword = () => {
+    if (password.length > 128 || passwordStrength < 100) {
+      throw new Error(
+        'La contraseña debe tener entre 8 y 128 caracteres, ' +
+        'incluyendo mayúscula, minúscula, número y símbolo.',
+      );
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
 
-    if (isBlocked) {
-      alert('🔒 Cuenta bloqueada temporalmente por demasiados intentos fallidos.');
-      return;
-    }
+    setLoading(true);
+    setError('');
+    setMessage('');
 
     const cleanEmail = email.trim().toLowerCase();
 
-    if (!cleanEmail || !password) {
-      alert('Por favor completa todos los campos.');
-      return;
-    }
+    try {
+      switch (view) {
+        case 'login': {
+          const result = await loginUser(cleanEmail, password);
 
-    if (isRegistering) {
-      // --- REGISTRO DE USUARIO ---
-      const existingUser = await db.users.where('email').equals(cleanEmail).first();
-      if (existingUser) {
-        alert('⚠️ Este correo electrónico ya está registrado.');
-        return;
+          if (
+            !result.accessToken ||
+            !Number.isInteger(result.user?.id) ||
+            !result.user?.email
+          ) {
+            throw new Error('Respuesta de autenticación inválida.');
+          }
+
+          onLoginSuccess(result.user, result.accessToken);
+          setPassword('');
+          onClose();
+          break;
+        }
+
+        case 'register': {
+          if (!SITE_KEY || !captchaToken) {
+            throw new Error('Completa el CAPTCHA.');
+          }
+
+          if (!name.trim()) {
+            throw new Error('Ingresa tu nombre o marca.');
+          }
+
+          validatePassword();
+
+          const result = await registerUser(
+            cleanEmail,
+            name.trim(),
+            password,
+            captchaToken,
+          );
+
+          setEmail(result.email || cleanEmail);
+          setPassword('');
+          setCode('');
+          setView('verify');
+          setMessage(
+            'Cuenta creada. Revisa tu correo e introduce el código recibido.',
+          );
+          break;
+        }
+
+        case 'verify': {
+          if (!/^\d{6}$/.test(code)) {
+            throw new Error('Introduce un código de seis dígitos.');
+          }
+
+          await verifyEmail(cleanEmail, code);
+          setCode('');
+          setPassword('');
+          setView('login');
+          setMessage('Correo verificado. Ya puedes iniciar sesión.');
+          break;
+        }
+
+        case 'forgot': {
+          await forgotPassword(cleanEmail);
+          setView('reset');
+          setCode('');
+          setPassword('');
+          setMessage(
+            'Si existe una cuenta verificada con ese correo, ' +
+            'recibirás un código de recuperación.',
+          );
+          break;
+        }
+
+        case 'reset': {
+          if (!/^\d{6}$/.test(code)) {
+            throw new Error('Introduce un código de seis dígitos.');
+          }
+
+          validatePassword();
+
+          await resetPassword(cleanEmail, code, password);
+
+          setCode('');
+          setPassword('');
+          setView('login');
+          setMessage(
+            'Contraseña actualizada correctamente. Inicia sesión.',
+          );
+          break;
+        }
       }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Ocurrió un error inesperado.',
+      );
 
-      await db.users.add({
-        email: cleanEmail,
-        name: name || cleanEmail.split('@')[0],
-        passwordHash: password, // En NestJS usaremos Bcrypt
-        createdAt: new Date().toISOString()
-      });
-
-      alert('✨ ¡Cuenta creada con éxito! Ahora puedes iniciar sesión.');
-      setIsRegistering(false);
-      setPassword('');
-      return;
-    }
-
-    // --- INICIO DE SESIÓN ---
-    const user = await db.users.where('email').equals(cleanEmail).first();
-
-    if (!user || user.passwordHash !== password) {
-      const attempts = failedAttempts + 1;
-      setFailedAttempts(attempts);
-      
-      if (attempts >= 3) {
-        setIsBlocked(true);
-        alert('⚠️ Credenciales incorrectas. Se ha bloqueado el acceso por 3 intentos fallidos.');
-      } else {
-        alert(`❌ Usuario o contraseña incorrectos. Intento ${attempts} de 3.`);
+      if (view === 'register') {
+        setCaptchaToken('');
+        turnstileRef.current?.reset();
       }
-      return;
+    } finally {
+      setLoading(false);
     }
+  };
 
-    // Login Exitoso
-    const fakeToken = `jwt-${btoa(user.email)}-${Date.now()}`;
-    onLoginSuccess(user.email, fakeToken);
-    onClose();
+  const resendCode = async () => {
+    if (loading) return;
+
+    setLoading(true);
+    setError('');
+    setMessage('');
+
+    try {
+      if (view === 'verify') {
+        const result = await requestVerificationCode(
+          email.trim().toLowerCase(),
+        );
+        setMessage(result.message);
+      } else if (view === 'reset') {
+        const result = await forgotPassword(
+          email.trim().toLowerCase(),
+        );
+        setMessage(result.message);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo solicitar otro código.',
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   const inputStyle: React.CSSProperties = {
@@ -99,39 +249,76 @@ export const LoginModal: React.FC<Props> = ({ isOpen, onClose, onLoginSuccess })
     color: 'var(--text-primary)',
   };
 
+  if (!isOpen) return null;
+
   return (
     <div className="fixed inset-0 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
-      <div 
+      <div
         className="rounded-3xl p-6 max-w-sm w-full relative shadow-2xl border space-y-4 my-auto"
-        style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-card)' }}
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-card)',
+        }}
       >
-        <div className="flex justify-between items-center border-b pb-3" style={{ borderColor: 'var(--border-card)' }}>
+        <div
+          className="flex justify-between items-center border-b pb-3"
+          style={{ borderColor: 'var(--border-card)' }}
+        >
           <div>
-            <h3 className="font-extrabold text-lg flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
-              <ShieldCheck size={20} style={{ color: 'var(--accent)' }} /> 
-              {isRegistering ? 'Crear Cuenta' : 'Iniciar Sesión'}
+            <h3
+              className="font-extrabold text-lg flex items-center gap-2"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <ShieldCheck
+                size={20}
+                style={{ color: 'var(--accent)' }}
+              />
+              {titles[view]}
             </h3>
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              {isRegistering ? 'Registra una cuenta válida' : 'Accede a tu inventario'}
+
+            <span
+              className="text-xs"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {view === 'login' && 'Accede a tu inventario'}
+              {view === 'register' && 'Registra tu cuenta de Feria POS'}
+              {view === 'verify' && 'Activa tu cuenta por correo'}
+              {view === 'forgot' && 'Solicita un código de recuperación'}
+              {view === 'reset' && 'Establece una contraseña nueva'}
             </span>
           </div>
-          <button onClick={onClose} className="p-1 rounded-full hover:opacity-70 cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={loading}
+            className="p-1 rounded-full cursor-pointer disabled:opacity-50"
+            style={{ color: 'var(--text-muted)' }}
+            aria-label="Cerrar"
+          >
             <X size={18} />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
-          {isRegistering && (
+          {view === 'register' && (
             <div>
-              <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-muted)' }}>Nombre Completo:</label>
+              <label className="text-xs font-bold block mb-1">
+                Nombre o Marca:
+              </label>
               <div className="relative">
-                <UserIcon size={16} className="absolute left-3 top-3" style={{ color: 'var(--text-muted)' }} />
+                <UserIcon
+                  size={16}
+                  className="absolute left-3 top-3"
+                  style={{ color: 'var(--text-muted)' }}
+                />
                 <input
-                  type="text"
-                  placeholder="Tu Nombre o Marca"
+                  required
+                  maxLength={100}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2.5 text-xs rounded-xl border outline-none font-medium"
+                  placeholder="Tu nombre o marca"
+                  className="w-full pl-9 pr-3 py-2.5 text-xs rounded-xl border outline-none"
                   style={inputStyle}
                 />
               </div>
@@ -139,81 +326,296 @@ export const LoginModal: React.FC<Props> = ({ isOpen, onClose, onLoginSuccess })
           )}
 
           <div>
-            <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-muted)' }}>Correo Electrónico:</label>
+            <label className="text-xs font-bold block mb-1">
+              Correo Electrónico:
+            </label>
             <div className="relative">
-              <Mail size={16} className="absolute left-3 top-3" style={{ color: 'var(--text-muted)' }} />
+              <Mail
+                size={16}
+                className="absolute left-3 top-3"
+                style={{ color: 'var(--text-muted)' }}
+              />
               <input
                 type="email"
-                placeholder="correo@ejemplo.com"
+                required
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full pl-9 pr-3 py-2.5 text-xs rounded-xl border outline-none font-medium"
+                placeholder="correo@ejemplo.com"
+                className="w-full pl-9 pr-3 py-2.5 text-xs rounded-xl border outline-none"
                 style={inputStyle}
               />
             </div>
           </div>
 
-          <div>
-            <label className="text-xs font-bold block mb-1" style={{ color: 'var(--text-muted)' }}>Contraseña:</label>
-            <div className="relative">
-              <Lock size={16} className="absolute left-3 top-3" style={{ color: 'var(--text-muted)' }} />
-              <input
-                type={showPassword ? 'text' : 'password'}
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full pl-9 pr-9 py-2.5 text-xs rounded-xl border outline-none font-medium"
-                style={inputStyle}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-3 cursor-pointer"
+          {(view === 'verify' || view === 'reset') && (
+            <div>
+              <label className="text-xs font-bold block mb-1">
+                Código de Verificación:
+              </label>
+              <div className="relative">
+                <KeyRound
+                  size={16}
+                  className="absolute left-3 top-3"
+                  style={{ color: 'var(--text-muted)' }}
+                />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  required
+                  maxLength={6}
+                  pattern="[0-9]{6}"
+                  value={code}
+                  onChange={(e) =>
+                    setCode(
+                      e.target.value.replace(/\D/g, '').slice(0, 6),
+                    )
+                  }
+                  placeholder="000000"
+                  className="w-full pl-9 pr-3 py-2.5 text-center tracking-[0.35em] font-bold rounded-xl border outline-none"
+                  style={inputStyle}
+                />
+              </div>
+              <p
+                className="text-[10px] mt-1"
                 style={{ color: 'var(--text-muted)' }}
               >
-                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
+                Utiliza el código más reciente recibido por correo.
+              </p>
             </div>
+          )}
 
-            {isRegistering && password && (
-              <div className="mt-2 space-y-1">
-                <div className="flex justify-between items-center text-[10px]">
-                  <span style={{ color: 'var(--text-muted)' }}>Fortaleza:</span>
-                  <span className="font-bold" style={{ color: strength.color }}>{strength.label}</span>
-                </div>
-                <div className="w-full h-1.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-                  <div 
-                    className="h-full transition-all duration-300" 
-                    style={{ width: `${strength.percent}%`, backgroundColor: strength.color }}
+          {(view === 'login' ||
+            view === 'register' ||
+            view === 'reset') && (
+              <div>
+                <label className="text-xs font-bold block mb-1">
+                  {view === 'reset'
+                    ? 'Nueva Contraseña:'
+                    : 'Contraseña:'}
+                </label>
+
+                <div className="relative">
+                  <Lock
+                    size={16}
+                    className="absolute left-3 top-3"
+                    style={{ color: 'var(--text-muted)' }}
                   />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={view === 'login' ? undefined : 8}
+                    maxLength={128}
+                    autoComplete={
+                      view === 'login'
+                        ? 'current-password'
+                        : 'new-password'
+                    }
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full pl-9 pr-9 py-2.5 text-xs rounded-xl border outline-none"
+                    style={inputStyle}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-3 cursor-pointer"
+                    style={{ color: 'var(--text-muted)' }}
+                    aria-label="Mostrar u ocultar contraseña"
+                  >
+                    {showPassword ? (
+                      <EyeOff size={16} />
+                    ) : (
+                      <Eye size={16} />
+                    )}
+                  </button>
                 </div>
+
+                {(view === 'register' || view === 'reset') && (
+                  <div className="mt-2 space-y-2">
+                    <div
+                      className="w-full h-2 rounded-full overflow-hidden"
+                      style={{
+                        backgroundColor: 'var(--border-card)',
+                      }}
+                    >
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${passwordStrength}%`,
+                          backgroundColor: strengthColor,
+                        }}
+                      />
+                    </div>
+
+                    <div className="flex justify-between items-center">
+                      <span
+                        className="text-[10px]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        8 caracteres, mayúscula, minúscula, número y símbolo.
+                      </span>
+
+                      {password.length > 0 && (
+                        <span
+                          className="text-[10px] font-bold whitespace-nowrap ml-2"
+                          style={{ color: strengthColor }}
+                        >
+                          {strengthLabel} ({passwordStrength}%)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
-          </div>
+
+          {view === 'register' && (
+            <div className="flex justify-center">
+              {SITE_KEY ? (
+                <Turnstile
+                  ref={turnstileRef}
+                  siteKey={SITE_KEY}
+                  options={{
+                    theme: 'auto',
+                    size: 'flexible',
+                  }}
+                  onSuccess={setCaptchaToken}
+                  onExpire={() => setCaptchaToken('')}
+                  onError={() => {
+                    setCaptchaToken('');
+                    setError('No se pudo completar el CAPTCHA.');
+                  }}
+                />
+              ) : (
+                <p className="text-xs text-red-500">
+                  Falta configurar VITE_TURNSTILE_SITE_KEY.
+                </p>
+              )}
+            </div>
+          )}
+
+          {error && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 p-3 rounded-xl bg-red-500/10 text-red-500 text-xs"
+            >
+              <AlertCircle size={16} className="shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {message && (
+            <div
+              role="status"
+              className="flex items-start gap-2 p-3 rounded-xl bg-green-500/10 text-green-600 text-xs"
+            >
+              <CheckCircle2 size={16} className="shrink-0" />
+              <span>{message}</span>
+            </div>
+          )}
 
           <button
             type="submit"
-            disabled={isBlocked}
-            className="w-full py-3 text-white font-bold rounded-xl shadow-sm transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            disabled={
+              loading ||
+              (view === 'register' && !captchaToken)
+            }
+            className="w-full py-3 text-white font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             style={{ backgroundColor: 'var(--accent)' }}
           >
-            {isRegistering ? 'Registrar Cuenta' : 'Entrar al Sistema'} <ArrowRight size={16} />
+            {loading ? (
+              <>
+                <Loader2 size={16} className="animate-spin" />
+                Procesando...
+              </>
+            ) : (
+              <>
+                {view === 'login' && 'Entrar al Sistema'}
+                {view === 'register' && 'Registrar Cuenta'}
+                {view === 'verify' && 'Verificar Correo'}
+                {view === 'forgot' && 'Enviar Código'}
+                {view === 'reset' && 'Cambiar Contraseña'}
+                <ArrowRight size={16} />
+              </>
+            )}
           </button>
         </form>
 
-        <div className="text-center pt-2 border-t" style={{ borderColor: 'var(--border-card)' }}>
+        {(view === 'verify' || view === 'reset') && (
           <button
             type="button"
-            onClick={() => {
-              setIsRegistering(!isRegistering);
-              setFailedAttempts(0);
-              setIsBlocked(false);
-            }}
-            className="text-xs font-bold hover:underline cursor-pointer"
+            onClick={resendCode}
+            disabled={loading}
+            className="w-full flex justify-center items-center gap-2 text-xs font-bold cursor-pointer disabled:opacity-50"
             style={{ color: 'var(--accent)' }}
           >
-            {isRegistering ? '¿Ya tienes cuenta? Inicia Sesión' : '¿No tienes cuenta? Regístrate aquí'}
+            <RefreshCw size={14} />
+            Solicitar otro código
           </button>
+        )}
+
+        <div
+          className="text-center pt-3 border-t space-y-2"
+          style={{ borderColor: 'var(--border-card)' }}
+        >
+          {view === 'login' && (
+            <>
+              <button
+                type="button"
+                onClick={() => changeView('forgot')}
+                className="block mx-auto text-xs hover:underline cursor-pointer"
+                style={{ color: 'var(--accent)' }}
+              >
+                ¿Olvidaste tu contraseña?
+              </button>
+
+              <button
+                type="button"
+                onClick={() => changeView('register')}
+                className="block mx-auto text-xs font-bold hover:underline cursor-pointer"
+                style={{ color: 'var(--accent)' }}
+              >
+                ¿No tienes cuenta? Regístrate aquí
+              </button>
+
+              <button
+                type="button"
+                onClick={() => changeView('verify')}
+                className="block mx-auto text-xs hover:underline cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <Mail size={12} className="inline mr-1" />
+                Tengo un código de verificación
+              </button>
+            </>
+          )}
+
+          {view !== 'login' && (
+            <button
+              type="button"
+              onClick={() => changeView('login')}
+              className="text-xs font-bold hover:underline cursor-pointer"
+              style={{ color: 'var(--accent)' }}
+            >
+              Volver a Iniciar Sesión
+            </button>
+          )}
+
+          {view === 'reset' && (
+            <button
+              type="button"
+              onClick={() => changeView('forgot')}
+              className="block mx-auto text-xs hover:underline cursor-pointer"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <KeyRound size={12} className="inline mr-1" />
+              Usar otro correo
+            </button>
+          )}
         </div>
       </div>
     </div>

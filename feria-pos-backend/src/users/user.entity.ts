@@ -1,19 +1,36 @@
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn } from 'typeorm';
+import {
+  Entity,
+  PrimaryGeneratedColumn,
+  Column,
+  CreateDateColumn,
+} from 'typeorm';
 
 @Entity('users')
 export class User {
   @PrimaryGeneratedColumn()
-  id: number;
+  id!: number;
 
   @Column({ unique: true })
-  email: string;
+  email!: string;
 
   @Column()
-  name: string;
+  name!: string;
 
   @Column()
-  passwordHash: string;
+  passwordHash!: string;
+
+  @Column({
+    type: 'timestamp',
+    nullable: true,
+  })
+  emailVerifiedAt!: Date | null;
+
+  @Column({
+    type: 'integer',
+    default: 0,
+  })
+  tokenVersion!: number;
 
   @CreateDateColumn()
-  createdAt: Date;
+  createdAt!: Date;
 }

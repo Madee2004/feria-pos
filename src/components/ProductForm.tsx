@@ -4,10 +4,10 @@ import { db } from '../db';
 import type { ProductAttribute } from '../types';
 import { CostCalculatorModal } from './CostCalculatorModal';
 import { Plus, Trash2, Check, Calculator, Upload, Image as ImageIcon } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 interface Props {
   onSuccess?: () => void;
-  // Pregunta 1: prop nueva tipada y usada en JSX.
   formTitle?: string;
   subtitle?: string;
 }
@@ -15,14 +15,13 @@ interface Props {
 export const ProductForm: React.FC<Props> = ({
   onSuccess,
   formTitle = 'Registrar Producto',
-  subtitle = 'Agrega el nombre final con la marca editado al guardar.',
+  subtitle = 'Registra un producto con sus propiedades y precios.',
 }) => {
+  const { user } = useAuth();
   const categories = useLiveQuery(() => db.categories.toArray()) ?? [];
   const supplies = useLiveQuery(() => db.supplies.toArray()) ?? [];
 
   const [name, setName] = useState('');
-  // Pregunta 2: nuevo estado controlado para texto final del nombre.
-  const [nameSuffix, setNameSuffix] = useState('editado');
   const [selectedCategoryName, setSelectedCategoryName] = useState('Pines');
   const [costPrice, setCostPrice] = useState('2.5');
   const [salePrice, setSalePrice] = useState('15');
@@ -42,7 +41,6 @@ export const ProductForm: React.FC<Props> = ({
   const hasCategoryFields = Boolean(
     currentCategoryConfig && Array.isArray(currentCategoryConfig.fields) && currentCategoryConfig.fields.length > 0
   );
-  const finalProductName = `${name.trim()}${nameSuffix.trim() ? ` ${nameSuffix.trim()}` : ''}`.trim();
 
   useEffect(() => {
     if (currentCategoryConfig && Array.isArray(currentCategoryConfig.fields)) {
@@ -156,48 +154,105 @@ export const ProductForm: React.FC<Props> = ({
     setAttrVal('');
   };
 
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (!user) {
+      alert('Debes iniciar sesión para registrar productos.');
+      return;
+    }
+
     if (!name.trim() || !salePrice) {
-      alert('Nombre y precio de venta son requeridos');
+      alert('Nombre y precio de venta son requeridos.');
+      return;
+    }
+
+    const parsedCost = Number(costPrice);
+    const parsedSale = Number(salePrice);
+    const parsedStock = Number(stock);
+    const parsedMinStock = Number(minStockAlert);
+
+    if (
+      !Number.isFinite(parsedCost) ||
+      !Number.isFinite(parsedSale) ||
+      !Number.isInteger(parsedStock) ||
+      !Number.isInteger(parsedMinStock) ||
+      parsedCost < 0 ||
+      parsedSale <= 0 ||
+      parsedStock < 0 ||
+      parsedMinStock < 0
+    ) {
+      alert('Verifica los precios y las cantidades del producto.');
       return;
     }
 
     const allAttributes: ProductAttribute[] = [
-      ...Object.entries(categoryAttributes).map(([k, v]) => ({ name: k, value: String(v) })),
+      ...Object.entries(categoryAttributes).map(([key, value]) => ({
+        name: key,
+        value: String(value),
+      })),
       ...customAttributes,
     ];
 
-    const trimmedName = name.trim();
-    const finalName = `${trimmedName}${nameSuffix.trim() ? ` ${nameSuffix.trim()}` : ''}`.trim();
-    const finalSku = sku.trim() || `PROD-${Date.now().toString().slice(-6)}`;
+    const finalName = name.trim();
+    const finalSku =
+      sku.trim() ||
+      `PROD-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+
+    const now = new Date().toISOString();
 
     try {
+      const existingProduct = await db.products
+        .where('[ownerId+sku]')
+        .equals([user.id, finalSku])
+        .first();
+
+      if (existingProduct) {
+        alert('Ya tienes un producto registrado con ese SKU.');
+        return;
+      }
+
       await db.products.add({
+        ownerId: user.id,
+        syncId: crypto.randomUUID(),
+        syncStatus: 'pending',
+        updatedAt: now,
+        createdAt: now,
         name: finalName,
         category: selectedCategoryName,
-        costPrice: Number(costPrice) || 0,
-        salePrice: Number(salePrice) || 0,
-        stock: Number(stock) || 0,
-        minStockAlert: Number(minStockAlert) || 2,
+        costPrice: parsedCost,
+        salePrice: parsedSale,
+        stock: parsedStock,
+        minStockAlert: parsedMinStock,
         sku: finalSku,
         imageUrl: imageUrl || undefined,
         attributes: allAttributes,
-        createdAt: new Date().toISOString(),
       });
 
-      alert('¡Producto guardado en inventario!');
+      alert('Producto guardado en el inventario local.');
+
       setName('');
-      setNameSuffix('editado');
       setSku('');
       setImageUrl('');
       setCustomAttributes([]);
-      if (onSuccess) onSuccess();
+
+      onSuccess?.();
     } catch (error) {
-      console.error(error);
-      alert('Error: SKU duplicado o fallo en base de datos local.');
+      console.error('Error guardando producto:', error);
+
+      if (
+        error instanceof Error &&
+        error.name === 'ConstraintError'
+      ) {
+        alert('El SKU o identificador del producto ya existe.');
+        return;
+      }
+
+      alert('No se pudo guardar el producto en IndexedDB.');
     }
   };
+
 
   const inputStyle: React.CSSProperties = {
     backgroundColor: 'var(--bg-main)',
@@ -248,9 +303,6 @@ export const ProductForm: React.FC<Props> = ({
             className="w-full border rounded-xl p-2.5 text-xs sm:text-sm outline-none transition"
             style={inputStyle}
           />
-          <p className="mt-2 text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-            Nombre final: <span style={{ color: 'var(--accent)' }}>{finalProductName || 'Tu producto editado'}</span>
-          </p>
         </div>
 
         <div>
@@ -306,23 +358,6 @@ export const ProductForm: React.FC<Props> = ({
           </div>
         </div>
       ) : null}
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          {/* Pregunta 2: input controlado del nuevo campo que se suma al nombre final. */}
-          <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-            Texto final del nombre
-          </label>
-          <input
-            type="text"
-            value={nameSuffix}
-            onChange={(e) => setNameSuffix(e.target.value)}
-            placeholder="editado"
-            className="w-full border rounded-xl p-2.5 text-xs sm:text-sm outline-none transition"
-            style={inputStyle}
-          />
-        </div>
-      </div>
 
       {/* Precios y Stock */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -475,10 +510,12 @@ export const ProductForm: React.FC<Props> = ({
 
       <button
         type="submit"
-        className="w-full py-3.5 text-white font-bold rounded-2xl shadow-sm transition flex items-center justify-center gap-2 cursor-pointer"
+        disabled={!user}
+        className="w-full py-3.5 text-white font-bold rounded-2xl shadow-sm transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         style={{ backgroundColor: 'var(--accent)' }}
       >
-        <Check size={18} /> Guardar Producto
+        <Check size={18} />
+        {user ? 'Guardar Producto' : 'Inicia sesión para guardar'}
       </button>
 
       {isCalculatorOpen && (

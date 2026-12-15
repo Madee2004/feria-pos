@@ -1,30 +1,46 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import type { Product, CartItem } from '../types';
 import { ScannerModal } from './ScannerModal';
 import { VisualSearchModal } from './VisualSearchModal';
-import { 
-  Camera, 
-  Trash2, 
-  CheckCircle2, 
-  Search, 
-  Plus, 
-  Minus, 
-  CreditCard, 
+import { ProductAttributeFilters, matchesAttributeFilters } from './ProductAttributeFilters';
+import type { AttributeFilter } from './ProductAttributeFilters';
+import { useAuth } from '../context/AuthContext';
+import {
+  Camera,
+  Trash2,
+  CheckCircle2,
+  Search,
+  Plus,
+  Minus,
+  CreditCard,
   Banknote,
   Sparkles
 } from 'lucide-react';
 
 export const QuickPOS: React.FC = () => {
+  const { user } = useAuth();
+  const ownerId = user?.id;
+  const saleInProgress = useRef(false);
+  const currentOwnerId = useRef(ownerId);
+  currentOwnerId.current = ownerId;
+  const [isProcessingSale, setIsProcessingSale] = useState(false);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isVisualSearchOpen, setIsVisualSearchOpen] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<'efectivo' | 'qr'>('efectivo');
   const [searchTerm, setSearchTerm] = useState('');
+  const [attributeFilters, setAttributeFilters] = useState<AttributeFilter[]>([]);
   const [cashGiven, setCashGiven] = useState('');
 
-  const products = useLiveQuery(() => db.products.toArray()) ?? [];
+  const products = useLiveQuery(
+    () =>
+      ownerId === undefined
+        ? []
+        : db.products.where('ownerId').equals(ownerId).toArray(),
+    [ownerId]
+  ) ?? [];
 
   // useEffect que limpia el campo de efectivo si el usuario cambia a pago QR
   useEffect(() => {
@@ -33,7 +49,21 @@ export const QuickPOS: React.FC = () => {
     }
   }, [paymentMethod]);
 
+  useEffect(() => {
+    setCart([]);
+    setCashGiven('');
+    setIsScannerOpen(false);
+    setIsVisualSearchOpen(false);
+  }, [ownerId]);
+
   const addToCart = (product: Product) => {
+    if (
+      ownerId === undefined ||
+      product.ownerId !== ownerId
+    ) {
+      alert('Este producto no pertenece a la cuenta activa.');
+      return;
+    }
     if (product.stock <= 0) {
       alert(`¡${product.name} no tiene stock disponible!`);
       return;
@@ -76,15 +106,27 @@ export const QuickPOS: React.FC = () => {
     );
   };
 
+
   const handleScannedSku = async (sku: string) => {
     setIsScannerOpen(false);
-    const product = await db.products.where('sku').equals(sku.trim()).first();
+
+    if (ownerId === undefined) {
+      alert('Debes iniciar sesión para buscar productos.');
+      return;
+    }
+
+    const product = await db.products
+      .where('[ownerId+sku]')
+      .equals([ownerId, sku.trim()])
+      .first();
+
     if (product) {
       addToCart(product);
     } else {
       alert(`Producto con SKU "${sku}" no encontrado.`);
     }
   };
+
 
   const removeFromCart = (productId: number) => {
     setCart((prev) => prev.filter((item) => item.product.id !== productId));
@@ -94,43 +136,148 @@ export const QuickPOS: React.FC = () => {
   const cashNum = Number(cashGiven) || 0;
   const changeDue = cashNum > total ? cashNum - total : 0;
 
+
+
   const handleFinalizeSale = async () => {
-    if (cart.length === 0) return;
+    if (saleInProgress.current) return;
+    if (ownerId === undefined || cart.length === 0) return;
+
+    const saleOwnerId = ownerId;
+    const saleItems = [...cart];
+    const salePaymentMethod = paymentMethod;
+    const saleCashGiven = cashGiven;
+
+    saleInProgress.current = true;
+    setIsProcessingSale(true);
 
     try {
       await db.transaction('rw', db.products, db.sales, async () => {
-        for (const item of cart) {
-          const current = await db.products.get(item.product.id!);
-          if (current) {
-            await db.products.update(item.product.id!, {
-              stock: Math.max(0, current.stock - item.quantity),
-            });
+        if (currentOwnerId.current !== saleOwnerId) {
+          throw new Error('La sesión cambió. Venta cancelada.');
+        }
+
+        const now = new Date().toISOString();
+        const confirmedItems: CartItem[] = [];
+
+        const productIds = saleItems.map(item => item.product.id);
+
+        if (
+          productIds.some(id => id === undefined) ||
+          new Set(productIds).size !== productIds.length
+        ) {
+          throw new Error('El carrito contiene productos inválidos o duplicados.');
+        }
+
+        for (const item of saleItems) {
+          const productId = item.product.id!;
+
+          const product = await db.products.get(productId);
+
+          if (!product || product.ownerId !== saleOwnerId) {
+            throw new Error(
+              `Producto "${item.product.name}" no autorizado para esta cuenta.`
+            );
           }
+
+          if (
+            !Number.isInteger(item.quantity) ||
+            item.quantity <= 0 ||
+            product.stock < item.quantity
+          ) {
+            throw new Error(
+              `Stock insuficiente para "${product.name}".`
+            );
+          }
+
+          if (
+            !Number.isFinite(product.salePrice) ||
+            product.salePrice <= 0
+          ) {
+            throw new Error(
+              `Precio inválido para "${product.name}".`
+            );
+          }
+
+          const subtotal = Math.round(
+            product.salePrice * item.quantity * 100
+          ) / 100;
+
+          confirmedItems.push({
+            product: { ...product },
+            quantity: item.quantity,
+            subtotal,
+          });
+
+          await db.products.update(productId, {
+            stock: product.stock - item.quantity,
+            syncStatus: 'pending',
+            updatedAt: now,
+          });
+        }
+
+        const confirmedTotal = Math.round(
+          confirmedItems.reduce(
+            (sum, item) => sum + item.subtotal,
+            0
+          ) * 100
+        ) / 100;
+
+        if (
+          salePaymentMethod === 'efectivo' &&
+          saleCashGiven.trim() !== '' &&
+          (
+            !Number.isFinite(Number(saleCashGiven)) ||
+            Number(saleCashGiven) < confirmedTotal
+          )
+        ) {
+          throw new Error('El efectivo recibido es insuficiente.');
+        }
+
+        if (currentOwnerId.current !== saleOwnerId) {
+          throw new Error('La sesión cambió. Venta cancelada.');
         }
 
         await db.sales.add({
-          items: cart,
-          total,
-          paymentMethod,
-          timestamp: new Date().toISOString(),
+          ownerId: saleOwnerId,
+          syncId: crypto.randomUUID(),
+          items: confirmedItems,
+          total: confirmedTotal,
+          paymentMethod: salePaymentMethod,
+          timestamp: now,
           syncedWithBackend: false,
         });
       });
 
       setCart([]);
       setCashGiven('');
-      alert('✨ ¡Venta registrada y stock descontado exitosamente!');
+      alert('Venta registrada correctamente.');
     } catch (error) {
-      console.error(error);
-      alert('Error al procesar la venta.');
+      console.error('Error registrando venta:', error);
+
+      alert(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo registrar la venta.'
+      );
+    } finally {
+      saleInProgress.current = false;
+      setIsProcessingSale(false);
     }
   };
 
-  const filteredProducts = products.filter((p) =>
-    p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    p.sku.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    p.category.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+
+
+  const filteredProducts = products.filter((p) => {
+    const term = searchTerm.toLowerCase();
+
+    const matchesSearch =
+      p.name.toLowerCase().includes(term) ||
+      p.sku.toLowerCase().includes(term) ||
+      p.category.toLowerCase().includes(term);
+
+    return matchesSearch &&
+      matchesAttributeFilters(p, attributeFilters);
+  });
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -176,10 +323,12 @@ export const QuickPOS: React.FC = () => {
           </div>
         </div>
 
+        <ProductAttributeFilters products={products} filters={attributeFilters} onChange={setAttributeFilters} />
+
         {/* Grilla de Productos con Fotos */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           {filteredProducts.length === 0 ? (
-            <div 
+            <div
               className="col-span-full p-8 text-center rounded-3xl border border-dashed"
               style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-card)', color: 'var(--text-muted)' }}
             >
@@ -230,7 +379,7 @@ export const QuickPOS: React.FC = () => {
                     <span className="font-extrabold text-sm sm:text-base" style={{ color: 'var(--accent)' }}>
                       Bs. {p.salePrice.toFixed(2)}
                     </span>
-                    <span 
+                    <span
                       className="text-[10px] px-2 py-0.5 rounded-md font-bold"
                       style={{
                         backgroundColor: p.stock <= p.minStockAlert ? '#fee2e2' : 'var(--accent-soft)',
@@ -248,7 +397,7 @@ export const QuickPOS: React.FC = () => {
       </div>
 
       {/* Columna Derecha: Orden Actual */}
-      <div 
+      <div
         className="p-5 rounded-3xl border shadow-sm flex flex-col justify-between h-fit sticky top-20"
         style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-card)' }}
       >
@@ -274,8 +423,8 @@ export const QuickPOS: React.FC = () => {
           ) : (
             <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
               {cart.map((item) => (
-                <div 
-                  key={item.product.id} 
+                <div
+                  key={item.product.id}
                   className="flex justify-between items-center text-xs border-b pb-2"
                   style={{ borderColor: 'var(--border-card)' }}
                 >
@@ -312,7 +461,7 @@ export const QuickPOS: React.FC = () => {
                     Bs. {item.subtotal.toFixed(2)}
                   </span>
 
-                  <button 
+                  <button
                     onClick={() => removeFromCart(item.product.id!)}
                     className="text-gray-400 hover:text-red-500 pl-2 cursor-pointer"
                   >
@@ -385,12 +534,14 @@ export const QuickPOS: React.FC = () => {
           )}
 
           <button
+            type="button"
             onClick={handleFinalizeSale}
-            disabled={cart.length === 0}
+            disabled={!user || cart.length === 0 || isProcessingSale}
             className="w-full py-3.5 text-white font-bold rounded-2xl shadow-sm transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             style={{ backgroundColor: 'var(--accent)' }}
           >
-            <CheckCircle2 size={18} /> Confirmar Venta
+            <CheckCircle2 size={18} />
+            {isProcessingSale ? 'Procesando venta...' : 'Confirmar Venta'}
           </button>
         </div>
       </div>

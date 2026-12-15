@@ -1,485 +1,545 @@
-import React, { useState } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
+
+import React, { useEffect, useState } from 'react';
 import { db } from '../db';
-import type { MaterialSupply, SupplyUnitType } from '../types';
-import { Plus, Trash2, Tag, Edit2, X, Check, Package, Scale, Droplet, Box } from 'lucide-react';
+import type {
+  MaterialSupply,
+  SupplyUnitType
+} from '../types';
+
+type UnitOption = {
+  value: string;
+  label: string;
+  type: SupplyUnitType;
+};
+
+const UNIT_OPTIONS: UnitOption[] = [
+  { value: 'hoja A4', label: 'Hoja A4', type: 'sheet_bundle' },
+  { value: 'hoja A3', label: 'Hoja A3', type: 'sheet_bundle' },
+  { value: 'hoja Carta', label: 'Hoja Carta', type: 'sheet_bundle' },
+  { value: 'pliego', label: 'Pliego', type: 'sheet_bundle' },
+  { value: 'g', label: 'Gramos (g)', type: 'weight' },
+  { value: 'kg', label: 'Kilogramos (kg)', type: 'weight' },
+  { value: 'ml', label: 'Mililitros (ml)', type: 'volume' },
+  { value: 'L', label: 'Litros (L)', type: 'volume' },
+  { value: 'cm', label: 'Centímetros (cm)', type: 'length' },
+  { value: 'm', label: 'Metros (m)', type: 'length' },
+  { value: 'cm²', label: 'Centímetros cuadrados (cm²)', type: 'area' },
+  { value: 'm²', label: 'Metros cuadrados (m²)', type: 'area' },
+  { value: 'unidad', label: 'Pieza / Unidad', type: 'unit' }
+];
+
+const INITIAL_CATEGORIES = [
+  'Lana', 'Tela', 'Hilos', 'Papelería', 'Laminado',
+  'Bisutería', 'Relleno', 'Empaque', 'Imprenta',
+  'Accesorios', 'Otros'
+];
+
+const emptyForm = () => ({
+  name: '',
+  category: 'Lana',
+  color: '',
+  unit: 'g',
+  purchaseCost: '',
+  capacity: '',
+  properties: {} as Record<string, string>
+});
+
+const money = (value: number) =>
+  `Bs ${value.toFixed(2)}`;
+
+const fieldClass =
+  'w-full rounded-xl border p-2.5 text-sm outline-none';
+
+const fieldStyle: React.CSSProperties = {
+  backgroundColor: 'var(--bg-main)',
+  color: 'var(--text-primary)',
+  borderColor: 'var(--border-card)'
+};
 
 export const SuppliesManager: React.FC = () => {
-  const supplies = useLiveQuery(() => db.supplies.toArray()) ?? [];
+  const [supplies, setSupplies] = useState<MaterialSupply[]>([]);
+  const [form, setForm] = useState(emptyForm);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [search, setSearch] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [newProperty, setNewProperty] = useState('');
+  const [newPropertyValue, setNewPropertyValue] = useState('');
 
-  const [name, setName] = useState('');
-  const [category, setCategory] = useState('Papelería / Imprenta');
-  const [unitType, setUnitType] = useState<SupplyUnitType>('sheet_bundle');
+  const load = async () => {
+    const items = await db.supplies.toArray();
+    setSupplies(items.sort((a, b) =>
+      a.name.localeCompare(b.name, 'es')
+    ));
+  };
 
-  // Modo Hoja / Pliego (A4, Carta, A3)
-  const [sheetFormat, setSheetFormat] = useState('A4');
-  const [sheetPricingMode, setSheetPricingMode] = useState<'per_sheet' | 'per_pack'>('per_sheet');
-  const [singleSheetCost, setSingleSheetCost] = useState('5.0');
-  const [packCost, setPackCost] = useState('70.0');
-  const [sheetsInPack, setSheetsInPack] = useState('10');
+  useEffect(() => {
+    void load();
+  }, []);
 
-  // Modo Peso / Volumen / Unidad
-  const [genericTotalCost, setGenericTotalCost] = useState('18.0');
-  const [genericCapacity, setGenericCapacity] = useState('100');
-  const [genericUnitLabel, setGenericUnitLabel] = useState('g');
+  const unitOption = UNIT_OPTIONS.find(
+    option => option.value === form.unit
+  );
 
-  const [editingSupply, setEditingSupply] = useState<MaterialSupply | null>(null);
+  const cost = Number(form.purchaseCost);
+  const capacity = Number(form.capacity);
 
-  // Cálculo de costo unitario
-  let calculatedUnitCost = 0;
-  let finalUnitString = '';
+  const unitCost =
+    Number.isFinite(cost) &&
+    Number.isFinite(capacity) &&
+    capacity > 0
+      ? cost / capacity
+      : 0;
 
-  if (unitType === 'sheet_bundle') {
-    if (sheetPricingMode === 'per_sheet') {
-      calculatedUnitCost = Number(singleSheetCost) || 0;
-      finalUnitString = `hoja ${sheetFormat}`;
-    } else {
-      const pCost = Number(packCost) || 0;
-      const pQty = Number(sheetsInPack) || 1;
-      calculatedUnitCost = pQty > 0 ? pCost / pQty : 0;
-      finalUnitString = `hoja ${sheetFormat} (paq. ${pQty} uds)`;
-    }
-  } else {
-    const cost = Number(genericTotalCost) || 0;
-    const cap = Number(genericCapacity) || 1;
-    calculatedUnitCost = cap > 0 ? cost / cap : 0;
-    finalUnitString = genericUnitLabel.trim() || 'unidad';
-  }
+  const categories = Array.from(new Set([
+    ...INITIAL_CATEGORIES,
+    ...supplies.map(s => s.category),
+    form.category
+  ])).filter(Boolean);
 
-  const handleAddSupply = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || calculatedUnitCost <= 0) {
-      alert('Ingresa un nombre y costo válido.');
+  const filtered = supplies.filter(s => {
+    const text = [
+      s.name, s.category, s.color || '', s.unit,
+      ...Object.values(s.properties || {})
+    ].join(' ').toLowerCase();
+
+    return text.includes(search.toLowerCase());
+  });
+
+  const reset = () => {
+    setForm(emptyForm());
+    setEditingId(null);
+    setError('');
+    setNewProperty('');
+    setNewPropertyValue('');
+  };
+
+  const edit = (supply: MaterialSupply) => {
+    setEditingId(supply.id ?? null);
+    setForm({
+      name: supply.name,
+      category: supply.category,
+      color: supply.color || '',
+      unit: supply.unit,
+      purchaseCost: String(
+        supply.containerCost ??
+        supply.costPerUnit * (supply.containerCapacity || 1)
+      ),
+      capacity: String(supply.containerCapacity || 1),
+      properties: { ...(supply.properties || {}) }
+    });
+    setError('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError('');
+
+    if (!form.name.trim() || !form.category.trim()) {
+      setError('Ingresa el nombre y la categoría.');
       return;
     }
 
-    await db.supplies.add({
-      name: name.trim(),
-      category: category.trim(),
+    if (
+      !Number.isFinite(cost) || cost < 0 ||
+      !Number.isFinite(capacity) || capacity <= 0
+    ) {
+      setError('El costo debe ser válido y la cantidad mayor a cero.');
+      return;
+    }
+
+    const unitType = unitOption?.type || 'unit';
+
+    const data: MaterialSupply = {
+      name: form.name.trim(),
+      category: form.category.trim(),
+      color: form.color.trim() || undefined,
+      unit: form.unit,
       unitType,
-      sheetFormat: unitType === 'sheet_bundle' ? sheetFormat : undefined,
-      costPerUnit: Number(calculatedUnitCost.toFixed(3)),
-      unit: finalUnitString,
-      containerCost: unitType === 'sheet_bundle' && sheetPricingMode === 'per_pack' ? Number(packCost) : Number(genericTotalCost),
-      containerCapacity: unitType === 'sheet_bundle' && sheetPricingMode === 'per_pack' ? Number(sheetsInPack) : Number(genericCapacity),
-    });
+      costPerUnit: cost / capacity,
+      containerCost: cost,
+      containerCapacity: capacity,
+      sheetFormat:
+        unitType === 'sheet_bundle' ? form.unit : undefined,
+      properties: form.properties
+    };
 
-    setName('');
-    if (unitType === 'sheet_bundle' && sheetPricingMode === 'per_sheet') {
-      setSingleSheetCost('');
+    try {
+      setSaving(true);
+
+      if (editingId !== null) {
+        await db.supplies.update(editingId, data);
+      } else {
+        await db.supplies.add(data);
+      }
+
+      await load();
+      reset();
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : 'Error al guardar el insumo.'
+      );
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleSaveEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingSupply?.id) return;
+  const remove = async (supply: MaterialSupply) => {
+    if (supply.id === undefined) return;
 
-    await db.supplies.update(editingSupply.id, {
-      name: editingSupply.name.trim(),
-      category: editingSupply.category.trim(),
-      costPerUnit: Number(editingSupply.costPerUnit),
-      unit: editingSupply.unit.trim(),
-      sheetFormat: editingSupply.sheetFormat,
-    });
+    if (!window.confirm(
+      `¿Eliminar "${supply.name}" del catálogo de insumos?`
+    )) return;
 
-    setEditingSupply(null);
-  };
-
-  const handleDelete = async (id: number, supplyName: string) => {
-    if (confirm(`¿Eliminar el insumo "${supplyName}"?`)) {
-      await db.supplies.delete(id);
+    try {
+      await db.supplies.delete(supply.id);
+      await load();
+      if (editingId === supply.id) reset();
+    } catch {
+      setError('No se pudo eliminar el insumo.');
     }
   };
 
-  const inputStyle: React.CSSProperties = {
-    backgroundColor: 'var(--bg-main)',
-    borderColor: 'var(--border-card)',
-    color: 'var(--text-primary)',
+  const addProperty = () => {
+    const key = newProperty.trim();
+    if (!key) return;
+
+    setForm(prev => ({
+      ...prev,
+      properties: {
+        ...prev.properties,
+        [key]: newPropertyValue.trim()
+      }
+    }));
+
+    setNewProperty('');
+    setNewPropertyValue('');
   };
 
   return (
-    <div 
-      className="p-5 sm:p-6 rounded-3xl border shadow-xs max-w-4xl mx-auto space-y-6 transition-colors" 
-      style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-card)' }}
+    <div
+      className="space-y-5 p-3 sm:p-5"
+      style={{ color: 'var(--text-primary)' }}
     >
-      <div className="flex items-center gap-2">
-        <Tag size={22} style={{ color: 'var(--accent)' }} />
-        <div>
-          <h2 className="text-lg sm:text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
-            Insumos y Costos por Hoja / Pliego
-          </h2>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            Registra servicios de imprenta externa (por hoja A4/A3) o materiales propios (papeles, laminados, lanas).
-          </p>
-        </div>
-      </div>
-
-      {/* Formulario */}
-      <form 
-        onSubmit={handleAddSupply} 
-        className="p-4 rounded-2xl border space-y-3.5" 
-        style={{ borderColor: 'var(--border-card)', backgroundColor: 'var(--bg-main)' }}
+      <form
+        onSubmit={save}
+        className="rounded-2xl border p-4 space-y-4"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-card)'
+        }}
       >
-        <span className="text-xs font-bold block" style={{ color: 'var(--text-primary)' }}>
-          + Agregar Insumo o Servicio de Imprenta
-        </span>
+        <h2 className="font-bold">
+          {editingId !== null
+            ? 'Editar insumo o servicio'
+            : '+ Agregar insumo o servicio de imprenta'}
+        </h2>
 
-        {/* Tipo de Insumo */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-          <button
-            type="button"
-            onClick={() => setUnitType('sheet_bundle')}
-            className="py-1.5 px-2 rounded-xl text-xs font-bold border flex items-center justify-center gap-1 cursor-pointer transition"
-            style={{
-              backgroundColor: unitType === 'sheet_bundle' ? 'var(--accent)' : 'var(--bg-card)',
-              borderColor: 'var(--border-card)',
-              color: unitType === 'sheet_bundle' ? '#ffffff' : 'var(--text-muted)',
-            }}
-          >
-            <Package size={13} /> Por Hoja / Pliego
-          </button>
-          <button
-            type="button"
-            onClick={() => { setUnitType('weight'); setGenericUnitLabel('gramo'); }}
-            className="py-1.5 px-2 rounded-xl text-xs font-bold border flex items-center justify-center gap-1 cursor-pointer transition"
-            style={{
-              backgroundColor: unitType === 'weight' ? 'var(--accent)' : 'var(--bg-card)',
-              borderColor: 'var(--border-card)',
-              color: unitType === 'weight' ? '#ffffff' : 'var(--text-muted)',
-            }}
-          >
-            <Scale size={13} /> Gramos
-          </button>
-          <button
-            type="button"
-            onClick={() => { setUnitType('volume'); setGenericUnitLabel('ml'); }}
-            className="py-1.5 px-2 rounded-xl text-xs font-bold border flex items-center justify-center gap-1 cursor-pointer transition"
-            style={{
-              backgroundColor: unitType === 'volume' ? 'var(--accent)' : 'var(--bg-card)',
-              borderColor: 'var(--border-card)',
-              color: unitType === 'volume' ? '#ffffff' : 'var(--text-muted)',
-            }}
-          >
-            <Droplet size={13} /> Mililitros (ml)
-          </button>
-          <button
-            type="button"
-            onClick={() => { setUnitType('unit'); setGenericUnitLabel('unidad'); }}
-            className="py-1.5 px-2 rounded-xl text-xs font-bold border flex items-center justify-center gap-1 cursor-pointer transition"
-            style={{
-              backgroundColor: unitType === 'unit' ? 'var(--accent)' : 'var(--bg-card)',
-              borderColor: 'var(--border-card)',
-              color: unitType === 'unit' ? '#ffffff' : 'var(--text-muted)',
-            }}
-          >
-            <Box size={13} /> Pieza / Unidad
-          </button>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {[
+            ['sheet_bundle', 'Por hoja'],
+            ['weight', 'Peso'],
+            ['volume', 'Volumen'],
+            ['length', 'Longitud'],
+            ['area', 'Superficie'],
+            ['unit', 'Por unidad']
+          ].map(([type, label]) => (
+            <button
+              key={type}
+              type="button"
+              onClick={() => {
+                const selected = UNIT_OPTIONS.find(
+                  u => u.type === type
+                );
+                if (selected) {
+                  setForm(prev => ({
+                    ...prev,
+                    unit: selected.value
+                  }));
+                }
+              }}
+              className="rounded-xl border p-2 text-xs font-bold"
+              style={{
+                backgroundColor: unitOption?.type === type
+                  ? 'var(--accent)'
+                  : 'var(--bg-main)',
+                color: unitOption?.type === type
+                  ? '#fff'
+                  : 'var(--text-primary)',
+                borderColor: 'var(--border-card)'
+              }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
-        {/* Nombres */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="text-[11px] font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>
-              Nombre del insumo o servicio:
-            </label>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <label className="text-xs space-y-1">
+            <span>Nombre del insumo o servicio</span>
             <input
-              type="text"
-              placeholder="Ej: Impresión Láser A4, Papel Fotográfico, Lámina Glitter..."
               required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full border rounded-xl p-2 text-xs font-bold outline-none"
-              style={inputStyle}
+              className={fieldClass}
+              style={fieldStyle}
+              value={form.name}
+              onChange={e => setForm({
+                ...form, name: e.target.value
+              })}
+              placeholder="Ej.: Chenille Gloria"
             />
-          </div>
+          </label>
 
-          <div>
-            <label className="text-[11px] font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>
-              Categoría:
-            </label>
+          <label className="text-xs space-y-1">
+            <span>Categoría</span>
             <input
-              type="text"
-              placeholder="Imprenta Externa, Papel, Laminado, Lana..."
               required
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              className="w-full border rounded-xl p-2 text-xs outline-none"
-              style={inputStyle}
+              list="supply-categories"
+              className={fieldClass}
+              style={fieldStyle}
+              value={form.category}
+              onChange={e => setForm({
+                ...form, category: e.target.value
+              })}
             />
-          </div>
+            <datalist id="supply-categories">
+              {categories.map(c => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </label>
+
+          <label className="text-xs space-y-1">
+            <span>Color / variante (opcional)</span>
+            <input
+              className={fieldClass}
+              style={fieldStyle}
+              value={form.color}
+              onChange={e => setForm({
+                ...form, color: e.target.value
+              })}
+              placeholder="Ej.: Rosa pastel"
+            />
+          </label>
+
+          <label className="text-xs space-y-1">
+            <span>Unidad de medida</span>
+            <select
+              className={fieldClass}
+              style={fieldStyle}
+              value={form.unit}
+              onChange={e => setForm({
+                ...form, unit: e.target.value
+              })}
+            >
+              {UNIT_OPTIONS.map(u => (
+                <option key={u.value} value={u.value}>
+                  {u.label}
+                </option>
+              ))}
+              {!UNIT_OPTIONS.some(u => u.value === form.unit) && (
+                <option value={form.unit}>{form.unit}</option>
+              )}
+            </select>
+          </label>
+
+          <label className="text-xs space-y-1">
+            <span>Costo total de compra (Bs)</span>
+            <input
+              required
+              type="number"
+              min="0"
+              step="any"
+              className={fieldClass}
+              style={fieldStyle}
+              value={form.purchaseCost}
+              onChange={e => setForm({
+                ...form, purchaseCost: e.target.value
+              })}
+              placeholder="20"
+            />
+          </label>
+
+          <label className="text-xs space-y-1">
+            <span>Cantidad neta comprada ({form.unit})</span>
+            <input
+              required
+              type="number"
+              min="0.000001"
+              step="any"
+              className={fieldClass}
+              style={fieldStyle}
+              value={form.capacity}
+              onChange={e => setForm({
+                ...form, capacity: e.target.value
+              })}
+              placeholder="100"
+            />
+          </label>
         </div>
 
-        {/* Configuración específica para Hojas / Pliegos */}
-        {unitType === 'sheet_bundle' ? (
-          <div className="p-3 rounded-2xl border space-y-3" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-card)' }}>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-[10px] font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>
-                  Tamaño del pliego/hoja:
-                </label>
-                <input
-                  type="text"
-                  placeholder="A4, Carta, A3, Pliego..."
-                  value={sheetFormat}
-                  onChange={(e) => setSheetFormat(e.target.value.toUpperCase())}
-                  className="w-full border rounded-xl p-2 text-xs font-bold text-center outline-none font-mono"
-                  style={inputStyle}
-                />
-              </div>
+        <div
+          className="rounded-xl border p-3 space-y-3"
+          style={{ borderColor: 'var(--border-card)' }}
+        >
+          <h3 className="text-sm font-bold">
+            Propiedades adicionales
+          </h3>
+          <p className="text-xs opacity-70">
+            Puedes registrar grosor, material, marca,
+            composición, estampado u otras características.
+          </p>
 
-              <div>
-                <label className="text-[10px] font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>
-                  ¿Cómo te cobran?:
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSheetPricingMode('per_sheet')}
-                    className="py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer"
-                    style={{
-                      backgroundColor: sheetPricingMode === 'per_sheet' ? 'var(--accent-soft)' : 'transparent',
-                      borderColor: sheetPricingMode === 'per_sheet' ? 'var(--accent)' : 'var(--border-card)',
-                      color: sheetPricingMode === 'per_sheet' ? 'var(--accent)' : 'var(--text-muted)',
-                    }}
-                  >
-                    Por Hoja Suelta
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSheetPricingMode('per_pack')}
-                    className="py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer"
-                    style={{
-                      backgroundColor: sheetPricingMode === 'per_pack' ? 'var(--accent-soft)' : 'transparent',
-                      borderColor: sheetPricingMode === 'per_pack' ? 'var(--accent)' : 'var(--border-card)',
-                      color: sheetPricingMode === 'per_pack' ? 'var(--accent)' : 'var(--text-muted)',
-                    }}
-                  >
-                    Por Paquete
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {sheetPricingMode === 'per_sheet' ? (
-              <div>
-                <label className="text-[10px] font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>
-                  Costo de cada hoja {sheetFormat} (Bs.):
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  placeholder="Ej: 5.00"
-                  value={singleSheetCost}
-                  onChange={(e) => setSingleSheetCost(e.target.value)}
-                  className="w-full sm:w-48 border rounded-xl p-2 text-xs font-bold text-center outline-none"
-                  style={inputStyle}
-                />
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>
-                    Costo del paquete entero (Bs.):
-                  </label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    placeholder="Ej: 70.00"
-                    value={packCost}
-                    onChange={(e) => setPackCost(e.target.value)}
-                    className="w-full border rounded-xl p-2 text-xs font-bold text-center outline-none"
-                    style={inputStyle}
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>
-                    Hojas que incluye el paquete:
-                  </label>
-                  <input
-                    type="number"
-                    placeholder="Ej: 10"
-                    value={sheetsInPack}
-                    onChange={(e) => setSheetsInPack(e.target.value)}
-                    className="w-full border rounded-xl p-2 text-xs font-bold text-center outline-none"
-                    style={inputStyle}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="p-3 rounded-2xl border grid grid-cols-1 sm:grid-cols-3 gap-2.5" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-card)' }}>
-            <div>
-              <label className="text-[10px] font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>
-                Costo Total de Compra (Bs.):
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                placeholder="Ej: 18.00"
-                value={genericTotalCost}
-                onChange={(e) => setGenericTotalCost(e.target.value)}
-                className="w-full border rounded-xl p-2 text-xs font-bold text-center outline-none"
-                style={inputStyle}
-              />
-            </div>
-            <div>
-              <label className="text-[10px] font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>
-                Cantidad Neta:
-              </label>
-              <input
-                type="number"
-                placeholder="Ej: 100"
-                value={genericCapacity}
-                onChange={(e) => setGenericCapacity(e.target.value)}
-                className="w-full border rounded-xl p-2 text-xs font-bold text-center outline-none"
-                style={inputStyle}
-              />
-            </div>
-            <div>
-              <label className="text-[10px] font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>
-                Nombre de la unidad:
-              </label>
-              <input
-                type="text"
-                placeholder="gramo, ml, unidad..."
-                value={genericUnitLabel}
-                onChange={(e) => setGenericUnitLabel(e.target.value)}
-                className="w-full border rounded-xl p-2 text-xs text-center outline-none"
-                style={inputStyle}
-              />
-            </div>
-          </div>
-        )}
-
-        <div className="flex flex-col sm:flex-row justify-between items-center gap-2 pt-1">
-          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            Costo unitario registrado: <strong style={{ color: 'var(--accent)' }}>Bs. {calculatedUnitCost.toFixed(2)}</strong> por {finalUnitString}
-          </span>
-
-          <button 
-            type="submit" 
-            className="px-5 py-2.5 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer shadow-sm w-full sm:w-auto justify-center" 
-            style={{ backgroundColor: 'var(--accent)' }}
-          >
-            <Plus size={16} /> Guardar Insumo
-          </button>
-        </div>
-      </form>
-
-      {/* Lista */}
-      <div className="divide-y" style={{ borderColor: 'var(--border-card)' }}>
-        {supplies.map((s) => (
-          <div key={s.id} className="py-3 flex items-center justify-between gap-3 text-xs">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-sm" style={{ color: 'var(--text-primary)' }}>{s.name}</span>
-                {s.sheetFormat && (
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-md font-bold" style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}>
-                    Formato: {s.sheetFormat}
-                  </span>
-                )}
-                <span className="text-[10px] font-medium px-2 py-0.5 rounded-md" style={{ backgroundColor: 'var(--bg-main)', color: 'var(--text-muted)' }}>
-                  {s.category}
-                </span>
-              </div>
-              <span className="text-[11px] block mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                Unidad: {s.unit} • Costo registrado: <strong>Bs. {s.costPerUnit.toFixed(2)}</strong>
+          {Object.entries(form.properties).map(([key, value]) => (
+            <div key={key} className="flex gap-2 items-center text-xs">
+              <span className="font-bold flex-1">
+                {key}: {value}
               </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button 
-                onClick={() => setEditingSupply(s)} 
-                className="p-1.5 rounded-lg border hover:opacity-80 cursor-pointer"
-                style={{ borderColor: 'var(--border-card)', color: 'var(--text-muted)' }}
-              >
-                <Edit2 size={14} />
-              </button>
-              <button 
-                onClick={() => handleDelete(s.id!, s.name)} 
-                className="p-1.5 rounded-lg border text-red-500 hover:bg-red-500/10 cursor-pointer"
-                style={{ borderColor: 'var(--border-card)' }}
-              >
-                <Trash2 size={14} />
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Modal de edición */}
-      {editingSupply && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <form 
-            onSubmit={handleSaveEdit}
-            className="p-6 rounded-3xl border shadow-xl max-w-md w-full space-y-4"
-            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-card)' }}
-          >
-            <div className="flex justify-between items-center border-b pb-2" style={{ borderColor: 'var(--border-card)' }}>
-              <h3 className="font-bold text-base" style={{ color: 'var(--text-primary)' }}>Editar Insumo</h3>
-              <button type="button" onClick={() => setEditingSupply(null)} style={{ color: 'var(--text-muted)' }}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div>
-              <label className="text-[11px] font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>Nombre:</label>
-              <input
-                type="text"
-                required
-                value={editingSupply.name}
-                onChange={(e) => setEditingSupply({ ...editingSupply, name: e.target.value })}
-                className="w-full border rounded-xl p-2 text-xs font-bold outline-none"
-                style={inputStyle}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="text-[11px] font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>Formato (ej: A4, A3):</label>
-                <input
-                  type="text"
-                  value={editingSupply.sheetFormat || ''}
-                  onChange={(e) => setEditingSupply({ ...editingSupply, sheetFormat: e.target.value.toUpperCase() })}
-                  className="w-full border rounded-xl p-2 text-xs outline-none font-mono"
-                  style={inputStyle}
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold block mb-1" style={{ color: 'var(--text-muted)' }}>Costo por Hoja/Unidad (Bs.):</label>
-                <input
-                  type="number"
-                  step="0.05"
-                  required
-                  value={editingSupply.costPerUnit}
-                  onChange={(e) => setEditingSupply({ ...editingSupply, costPerUnit: Number(e.target.value) })}
-                  className="w-full border rounded-xl p-2 text-xs font-bold outline-none text-center"
-                  style={inputStyle}
-                />
-              </div>
-            </div>
-
-            <div className="flex gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setEditingSupply(null)}
-                className="flex-1 py-2 rounded-xl text-xs font-semibold border cursor-pointer"
-                style={{ borderColor: 'var(--border-card)', color: 'var(--text-muted)' }}
+                onClick={() => {
+                  const updated = { ...form.properties };
+                  delete updated[key];
+                  setForm(prev => ({
+                    ...prev, properties: updated
+                  }));
+                }}
+                className="text-red-500"
+              >
+                Quitar
+              </button>
+            </div>
+          ))}
+
+          <div className="grid sm:grid-cols-2 gap-2">
+            <input
+              className={fieldClass}
+              style={fieldStyle}
+              value={newProperty}
+              onChange={e => setNewProperty(e.target.value)}
+              placeholder="Propiedad: grosor"
+            />
+            <input
+              className={fieldClass}
+              style={fieldStyle}
+              value={newPropertyValue}
+              onChange={e => setNewPropertyValue(e.target.value)}
+              placeholder="Valor: 3 mm"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={addProperty}
+            className="text-xs font-bold"
+            style={{ color: 'var(--accent)' }}
+          >
+            + Añadir propiedad
+          </button>
+        </div>
+
+        <div className="flex flex-wrap justify-between gap-3 items-center">
+          <p className="text-sm">
+            Costo unitario: <strong style={{
+              color: 'var(--accent)'
+            }}>
+              {money(unitCost)}
+            </strong> por {form.unit}
+          </p>
+
+          <div className="flex gap-2">
+            {editingId !== null && (
+              <button
+                type="button"
+                onClick={reset}
+                className="border rounded-xl px-4 py-2"
+                style={{ borderColor: 'var(--border-card)' }}
               >
                 Cancelar
               </button>
-              <button
-                type="submit"
-                className="flex-1 py-2 rounded-xl text-xs font-bold text-white flex items-center justify-center gap-1 cursor-pointer"
-                style={{ backgroundColor: 'var(--accent)' }}
-              >
-                <Check size={16} /> Guardar
-              </button>
-            </div>
-          </form>
+            )}
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-xl px-4 py-2 text-white font-bold disabled:opacity-50"
+              style={{ backgroundColor: 'var(--accent)' }}
+            >
+              {saving ? 'Guardando...' : 'Guardar insumo'}
+            </button>
+          </div>
         </div>
-      )}
+
+        {error && (
+          <p className="text-red-500 text-xs">{error}</p>
+        )}
+      </form>
+
+      <div className="space-y-3">
+        <h2 className="font-bold">
+          Insumos registrados ({supplies.length})
+        </h2>
+        <input
+          className={fieldClass}
+          style={fieldStyle}
+          placeholder="Buscar insumo, categoría o color..."
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+        />
+
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {filtered.map(supply => (
+            <div
+              key={supply.id}
+              className="rounded-2xl border p-4 space-y-2"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-card)'
+              }}
+            >
+              <div className="font-bold">{supply.name}</div>
+              <div className="text-xs opacity-70">
+                {supply.category}
+                {supply.color ? ` · ${supply.color}` : ''}
+              </div>
+              <div className="text-sm">
+                <strong>{money(supply.costPerUnit)}</strong>
+                {' / '}{supply.unit}
+              </div>
+              <div className="text-xs opacity-70">
+                Compra: {money(supply.containerCost || 0)}
+                {' / '}
+                {supply.containerCapacity || 1} {supply.unit}
+              </div>
+              {Object.entries(supply.properties || {}).map(
+                ([key, value]) => (
+                  <div key={key} className="text-xs opacity-70">
+                    {key}: {value}
+                  </div>
+                )
+              )}
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => edit(supply)}
+                  className="text-xs font-bold"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  Editar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void remove(supply)}
+                  className="text-xs text-red-500"
+                >
+                  Eliminar
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 };
+
+export default SuppliesManager;
