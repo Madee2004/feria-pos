@@ -6,30 +6,21 @@ export type SupplyUnitType =
   | 'area'
   | 'unit';
 
+
 export interface MaterialSupply {
   id?: number;
-  sku: string;
   name: string;
   category: string;
-  costPrice: number;
-  salePrice: number;
-  stock: number;
-  minStockAlert: number;
-  imageUrl?: string;
-  attributes: ProductAttribute[];
-  createdAt: string;
-  productionOrigin?: ProductionOrigin;
-
-  // Sincronización
-  syncId?: string;
-  serverId?: number;
-  syncStatus?: 'pending' | 'synced' | 'error';
-  updatedAt?: string;
-
-  // Nuevos campos opcionales
+  unit: string;
+  costPerUnit: number;
+  unitType?: SupplyUnitType;
+  sheetFormat?: string;
+  containerCost?: number;
+  containerCapacity?: number;
   color?: string;
   properties?: Record<string, string>;
 }
+
 
 export interface ImportedProductInput {
   name: string;

@@ -169,7 +169,7 @@ export const SuppliesManager: React.FC = () => {
       setSaving(true);
 
       if (editingId !== null) {
-        await db.supplies.update(editingId, data);
+        await db.supplies.put({ ...data, id: editingId });
       } else {
         await db.supplies.add(data);
       }

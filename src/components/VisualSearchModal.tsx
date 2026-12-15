@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Camera, X, Check, Image as ImageIcon, Sparkles, RefreshCw } from 'lucide-react';
+import { Camera, X, Image as ImageIcon, Sparkles, RefreshCw } from 'lucide-react';
 import type { Product } from '../types';
 
 interface Props {
