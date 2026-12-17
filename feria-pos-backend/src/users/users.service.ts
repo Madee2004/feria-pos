@@ -1,4 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from './user.entity.js';
@@ -62,6 +67,59 @@ export class UsersService {
     return this.userRepository.save(user);
   }
 
+  async updateProfile(
+    id: number,
+    changes: { username?: string; businessName?: string },
+  ): Promise<User> {
+    if (!changes.username && !changes.businessName) {
+      throw new BadRequestException(
+        'Debes indicar un nombre de usuario o de emprendimiento.',
+      );
+    }
+
+    const user = await this.findById(id);
+
+    if (!user) {
+      throw new NotFoundException('No se encontró la cuenta.');
+    }
+
+    if (changes.username !== undefined) {
+      const username = changes.username.trim().toLowerCase();
+      const duplicates: Array<{ id: number }> =
+        await this.userRepository.query(
+          `SELECT id
+           FROM "users"
+           WHERE LOWER("username") = $1 AND id <> $2
+           LIMIT 1`,
+          [username, id],
+        );
+
+      if (duplicates.length > 0) {
+        throw new ConflictException(
+          'Este nombre de usuario ya está registrado.',
+        );
+      }
+
+      user.username = username;
+    }
+
+    if (changes.businessName !== undefined) {
+      user.businessName = changes.businessName.trim();
+    }
+
+    try {
+      return await this.userRepository.save(user);
+    } catch (error) {
+      if (this.isUniqueViolation(error)) {
+        throw new ConflictException(
+          'Este nombre de usuario ya está registrado.',
+        );
+      }
+
+      throw error;
+    }
+  }
+
   async markEmailVerified(id: number): Promise<void> {
     await this.userRepository
       .createQueryBuilder()
@@ -86,5 +144,17 @@ export class UsersService {
       })
       .where('id = :id', { id })
       .execute();
+  }
+
+  private isUniqueViolation(error: unknown): boolean {
+    if (!error || typeof error !== 'object') {
+      return false;
+    }
+
+    const driverError = (
+      error as { driverError?: { code?: string } }
+    ).driverError;
+
+    return driverError?.code === '23505';
   }
 }

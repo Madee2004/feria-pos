@@ -25,6 +25,9 @@ export class User {
   @Column()
   name!: string;
 
+  @Column({ type: 'varchar', length: 255 })
+  businessName!: string;
+
   @Column()
   passwordHash!: string;
 

@@ -10,10 +10,12 @@ import {
   User,
   LogOut,
   ShieldCheck,
-  BarChart3
+  BarChart3,
+  Settings,
 } from 'lucide-react';
 import { ThemeCustomizerModal } from './ThemeCustomizerModal';
 import { LoginModal } from './LoginModal';
+import { AccountSettingsModal } from './AccountSettingsModal';
 import { useAuth } from '../context/AuthContext';
 import type { AuthUser } from '../services/api';
 
@@ -39,7 +41,13 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
 
   const [isLoginOpen, setIsLoginOpen] = useState(false);
 
-  const { user, login, logout } = useAuth();
+  const {
+    user,
+    profileReady,
+    login,
+    logout,
+    updateProfile,
+  } = useAuth();
 
   const currentUser = user?.email ?? null;
 
@@ -64,11 +72,16 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
     return localStorage.getItem('brand-logo') || null;
   });
 
-  const [brandName, setBrandName] = useState<string>(() => {
+  const [localBrandName, setLocalBrandName] = useState<string>(() => {
     return localStorage.getItem('brand-name') || 'FeriaPOS';
   });
 
+  const brandName =
+    user?.businessName || localBrandName || 'FeriaPOS';
+
   const [isThemeModalOpen, setIsThemeModalOpen] = useState(false);
+  const [isAccountSettingsOpen, setIsAccountSettingsOpen] =
+    useState(false);
 
   // Efecto de cambio de tema CSS
   useEffect(() => {
@@ -204,6 +217,16 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
             <div className="border-l pl-2 sm:pl-3" style={{ borderColor: 'var(--border-card)' }}>
               {currentUser ? (
                 <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsAccountSettingsOpen(true)}
+                    title="Mi cuenta"
+                    aria-label="Mi cuenta"
+                    className="p-1.5 rounded-xl hover:opacity-75 cursor-pointer transition"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    <Settings size={15} />
+                  </button>
                   <span
                     className="text-[11px] font-bold px-2 py-1 rounded-xl flex items-center gap-1 truncate max-w-[120px] sm:max-w-[160px]"
                     style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
@@ -262,13 +285,36 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
       </nav>
 
       {/* Modales */}
-      <ThemeCustomizerModal
-        isOpen={isThemeModalOpen}
-        onClose={() => setIsThemeModalOpen(false)}
-        onApplyTheme={(t) => setTheme(t)}
-        onLogoChange={(newLogo) => setBrandLogo(newLogo)}
-        onBrandNameChange={(newName) => setBrandName(newName)}
-      />
+      {isThemeModalOpen && (
+        <ThemeCustomizerModal
+          key={
+            user
+              ? `${user.id}:${profileReady}`
+              : 'guest-theme'
+          }
+          isOpen
+          onClose={() => setIsThemeModalOpen(false)}
+          onApplyTheme={(t) => setTheme(t)}
+          businessName={brandName}
+          onSaveBusinessName={
+            user
+              ? async (name) => {
+                  await updateProfile({ businessName: name });
+                }
+              : undefined
+          }
+          onLogoChange={(newLogo) => setBrandLogo(newLogo)}
+          onBrandNameChange={setLocalBrandName}
+        />
+      )}
+
+      {isAccountSettingsOpen && user && (
+        <AccountSettingsModal
+          key={`${user.id}:${profileReady}`}
+          isOpen
+          onClose={() => setIsAccountSettingsOpen(false)}
+        />
+      )}
 
       <LoginModal
         isOpen={isLoginOpen}

@@ -6,14 +6,21 @@ import { UsersService } from './users.service.js';
 
 describe('UsersService', () => {
   let service: UsersService;
-  let userRepository: Pick<Repository<User>, 'findOne' | 'create' | 'save'>;
+  let userRepository: Pick<
+    Repository<User>,
+    'findOne' | 'create' | 'save' | 'query'
+  >;
 
   beforeEach(async () => {
     userRepository = {
       findOne: vi.fn(),
       create: vi.fn((userData: Partial<User>) => userData as User),
       save: vi.fn(),
-    } as unknown as Pick<Repository<User>, 'findOne' | 'create' | 'save'>;
+      query: vi.fn(),
+    } as unknown as Pick<
+      Repository<User>,
+      'findOne' | 'create' | 'save' | 'query'
+    >;
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -48,5 +55,74 @@ describe('UsersService', () => {
       email: 'seller@example.com',
     });
     expect(userRepository.save).toHaveBeenCalled();
+  });
+
+  it('normalizes username and changes only the profile fields', async () => {
+    const user = {
+      id: 4,
+      email: 'seller@example.com',
+      name: 'Account name',
+      username: 'old_name',
+      businessName: 'Old business',
+    } as User;
+    vi.mocked(userRepository.findOne).mockResolvedValue(user);
+    vi.mocked(userRepository.query).mockResolvedValue([]);
+    vi.mocked(userRepository.save).mockImplementation(
+      async (value) => value,
+    );
+
+    const result = await service.updateProfile(4, {
+      username: 'New_Name',
+      businessName: 'New business',
+    });
+
+    expect(result.username).toBe('new_name');
+    expect(result.businessName).toBe('New business');
+    expect(result.name).toBe('Account name');
+    expect(userRepository.query).toHaveBeenCalledWith(
+      expect.stringContaining('LOWER("username")'),
+      ['new_name', 4],
+    );
+  });
+
+  it('rejects a username already owned by another user', async () => {
+    vi.mocked(userRepository.findOne).mockResolvedValue({
+      id: 4,
+      email: 'seller@example.com',
+      name: 'Account name',
+      username: 'old_name',
+      businessName: 'Old business',
+    } as User);
+    vi.mocked(userRepository.query).mockResolvedValue([{ id: 9 }]);
+
+    await expect(
+      service.updateProfile(4, { username: 'other_name' }),
+    ).rejects.toThrow('Este nombre de usuario ya está registrado.');
+    expect(userRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('translates a concurrent username collision to a conflict', async () => {
+    vi.mocked(userRepository.findOne).mockResolvedValue({
+      id: 4,
+      email: 'seller@example.com',
+      name: 'Account name',
+      username: 'old_name',
+      businessName: 'Old business',
+    } as User);
+    vi.mocked(userRepository.query).mockResolvedValue([]);
+    vi.mocked(userRepository.save).mockRejectedValue({
+      driverError: { code: '23505' },
+    } as never);
+
+    await expect(
+      service.updateProfile(4, { username: 'other_name' }),
+    ).rejects.toThrow('Este nombre de usuario ya está registrado.');
+  });
+
+  it('rejects an empty profile update', async () => {
+    await expect(service.updateProfile(4, {})).rejects.toThrow(
+      'Debes indicar un nombre de usuario o de emprendimiento.',
+    );
+    expect(userRepository.findOne).not.toHaveBeenCalled();
   });
 });

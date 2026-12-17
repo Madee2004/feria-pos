@@ -44,6 +44,22 @@ export default defineConfig([
 
 ```
 
+## Fotos de productos y búsqueda visual
+
+Las fotos cargadas desde el formulario se comprimen en el navegador (máximo
+1024 px, JPEG calidad 0.75) y se conservan localmente en IndexedDB. La búsqueda
+visual compara las fotos disponibles usando una huella perceptual en el
+navegador; las URL remotas deben permitir CORS para poder analizarlas.
+
+El backend ya guarda `imageUrl` (máximo 2048 caracteres), y la sincronización
+manual de productos transmite únicamente URL HTTP(S). No se detectó un proveedor de
+almacenamiento de imágenes configurado; por eso una foto local no se sincroniza
+entre dispositivos todavía. Para habilitarlo hace falta elegir/configurar un
+proveedor y guardar sus credenciales solo en el backend, además de agregar allí
+una ruta autenticada para subir imágenes y devolver su URL. No se requieren
+cambios de base de datos para guardar esa URL, ni se deben enviar imágenes
+binarias o `data:` en el JSON de productos.
+
 You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
 
 ```js

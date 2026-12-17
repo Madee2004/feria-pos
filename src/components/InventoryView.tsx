@@ -9,7 +9,11 @@ import type { ImportedProductInput } from '../types';
 import { ImportProductsModal } from './ImportProductsModal';
 import { ProductAttributeFilters, matchesAttributeFilters } from './ProductAttributeFilters';
 import type { AttributeFilter } from './ProductAttributeFilters';
-import { syncPendingProducts } from '../services/productSync';
+import {
+    resolveProductSyncConflict,
+    syncPendingProducts,
+} from '../services/productSync';
+import { compressProductImage } from '../services/productImages';
 import {
     Search,
     Trash2,
@@ -44,7 +48,11 @@ export const InventoryView: React.FC = () => {
         () =>
             ownerId === undefined
                 ? []
-                : db.products.where('ownerId').equals(ownerId).toArray(),
+                : db.products
+                    .where('ownerId')
+                    .equals(ownerId)
+                    .filter(product => !product.deletedAt)
+                    .toArray(),
         [ownerId]
     ) ?? [];
     const categories = useLiveQuery(() => db.categories.toArray()) ?? [];
@@ -126,15 +134,18 @@ export const InventoryView: React.FC = () => {
         setEditCustomAttrs((prev) => prev.filter((_, i) => i !== idx));
     };
 
-    const handleImageChangeInEdit = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const handleImageChangeInEdit = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file || !editingProduct) return;
 
-        const reader = new FileReader();
-        reader.onload = () => {
-            setEditingProduct({ ...editingProduct, imageUrl: reader.result as string });
-        };
-        reader.readAsDataURL(file);
+        try {
+            setEditingProduct({
+                ...editingProduct,
+                imageUrl: await compressProductImage(file),
+            });
+        } catch (error) {
+            alert(error instanceof Error ? error.message : 'No se pudo procesar la imagen.');
+        }
     };
 
     const handleSaveProductEdit = async (e: React.FormEvent) => {
@@ -158,7 +169,11 @@ export const InventoryView: React.FC = () => {
             await db.transaction('rw', db.products, async () => {
                 const existing = await db.products.get(productId);
 
-                if (!existing || existing.ownerId !== ownerId) {
+                if (
+                    !existing ||
+                    existing.ownerId !== ownerId ||
+                    existing.deletedAt
+                ) {
                     throw new Error('Producto inexistente o no autorizado.');
                 }
 
@@ -201,7 +216,11 @@ export const InventoryView: React.FC = () => {
             await db.transaction('rw', db.products, async () => {
                 const product = await db.products.get(productId);
 
-                if (!product || product.ownerId !== user.id) {
+                if (
+                    !product ||
+                    product.ownerId !== user.id ||
+                    product.deletedAt
+                ) {
                     throw new Error('Producto inexistente o no autorizado.');
                 }
 
@@ -232,17 +251,20 @@ export const InventoryView: React.FC = () => {
             await db.transaction('rw', db.products, async () => {
                 const product = await db.products.get(id);
 
-                if (!product || product.ownerId !== user.id) {
+                if (
+                    !product ||
+                    product.ownerId !== user.id ||
+                    product.deletedAt
+                ) {
                     throw new Error('Producto inexistente o no autorizado.');
                 }
 
-                if (product.serverId != null) {
-                    throw new Error(
-                        'Este producto ya está sincronizado. Su eliminación estará disponible cuando implementemos la sincronización de borrados.'
-                    );
-                }
-
-                await db.products.delete(id);
+                const now = new Date().toISOString();
+                await db.products.update(id, {
+                    deletedAt: now,
+                    syncStatus: 'pending',
+                    updatedAt: now,
+                });
             });
         } catch (error) {
             console.error(error);
@@ -343,13 +365,50 @@ export const InventoryView: React.FC = () => {
                 accessToken
             );
 
+            const conflictErrors: string[] = [];
+            for (const conflict of result.conflicts) {
+                if (
+                    conflict.kind === 'remote-delete-vs-edit'
+                ) {
+                    conflictErrors.push(
+                        `${conflict.serverProduct.name}: el servidor lo eliminó. Los cambios locales se conservan ocultos para recuperación futura.`
+                    );
+                    continue;
+                }
+
+                const keepLocal = window.confirm(
+                    `“${conflict.serverProduct.name}” cambió en otro dispositivo. ` +
+                    `Aceptar: aplicar la operación local sobre esa versión. ` +
+                    `Cancelar: conservar la versión del servidor.`
+                );
+
+                try {
+                    await resolveProductSyncConflict(
+                        user.id,
+                        accessToken,
+                        conflict,
+                        keepLocal ? 'local' : 'server'
+                    );
+                } catch (error) {
+                    conflictErrors.push(
+                        `${conflict.serverProduct.name}: ${
+                            error instanceof Error
+                                ? error.message
+                                : String(error)
+                        }`
+                    );
+                }
+            }
+
+            const errors = [...result.errors, ...conflictErrors];
             alert(
                 `Sincronización finalizada.\n` +
                 `Enviados: ${result.uploaded}\n` +
                 `Descargados: ${result.downloaded}\n` +
                 `Actualizados localmente: ${result.updated}\n` +
-                `Errores: ${result.failed}\n\n` +
-                result.errors.slice(0, 5).join('\n')
+                `Conflictos: ${result.conflicts.length}\n` +
+                `Errores: ${errors.length}\n\n` +
+                errors.slice(0, 5).join('\n')
             );
         } catch (error) {
             console.error('Error de sincronización:', error);

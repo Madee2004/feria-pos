@@ -120,6 +120,14 @@ export class ProductsService {
     });
   }
 
+  async findAllForSync(userId: number): Promise<Product[]> {
+    return this.productsRepository.find({
+      where: { userId },
+      withDeleted: true,
+      order: { id: 'DESC' },
+    });
+  }
+
   async findOne(
     userId: number,
     id: number,
@@ -142,7 +150,14 @@ export class ProductsService {
     id: number,
     dto: UpdateProductDto,
   ): Promise<Product> {
-    const product = await this.findOne(userId, id);
+    await this.findOne(userId, id);
+    const { expectedUpdatedAt, ...fields } = dto;
+
+    if (!expectedUpdatedAt) {
+      throw new ConflictException(
+        'Sincroniza el producto antes de actualizarlo.',
+      );
+    }
 
     if (dto.sku !== undefined) {
       const sku = dto.sku.trim();
@@ -159,7 +174,7 @@ export class ProductsService {
     }
 
     const changes: Partial<Product> = {
-      ...dto,
+      ...fields,
       ...(dto.sku !== undefined && {
         sku: dto.sku.trim(),
       }),
@@ -171,10 +186,29 @@ export class ProductsService {
       }),
     };
 
-    this.productsRepository.merge(product, changes);
-
     try {
-      return await this.productsRepository.save(product);
+      // La API serializa el token de versión a milisegundos.
+      const updated = await this.productsRepository
+        .createQueryBuilder()
+        .update(Product)
+        .set({ ...changes, updatedAt: new Date() })
+        .where(
+          '"id" = :id AND "userId" = :userId AND "deletedAt" IS NULL',
+          { id, userId },
+        )
+        .andWhere(
+          `date_trunc('milliseconds', "updatedAt") = :expectedUpdatedAt`,
+          { expectedUpdatedAt: new Date(expectedUpdatedAt) },
+        )
+        .execute();
+
+      if (updated.affected !== 1) {
+        throw new ConflictException(
+          'El producto cambió en otro dispositivo. Sincroniza antes de volver a guardar.',
+        );
+      }
+
+      return this.findOne(userId, id);
     } catch (error) {
       if (this.isUniqueViolation(error)) {
         throw new ConflictException(
@@ -188,20 +222,69 @@ export class ProductsService {
   async remove(
     userId: number,
     id: number,
-  ): Promise<{ message: string }> {
-    await this.findOne(userId, id);
+    expectedUpdatedAt?: string,
+  ): Promise<{ message: string; product: Product }> {
+    const product = await this.productsRepository.findOne({
+      where: { id, userId },
+      withDeleted: true,
+    });
 
-    await this.productsRepository
+    if (!product) {
+      throw new NotFoundException(`Producto ${id} no encontrado.`);
+    }
+
+    if (product.deletedAt) {
+      return {
+        message: `Producto ${id} ya estaba eliminado.`,
+        product,
+      };
+    }
+
+    if (!expectedUpdatedAt) {
+      throw new ConflictException(
+        'Sincroniza el producto antes de eliminarlo.',
+      );
+    }
+
+    if (new Date(expectedUpdatedAt).getTime() !== product.updatedAt.getTime()) {
+      throw new ConflictException(
+        'El producto cambió en otro dispositivo. Sincroniza antes de eliminarlo.',
+      );
+    }
+
+    const deletedAt = new Date();
+    const deleted = await this.productsRepository
       .createQueryBuilder()
-      .softDelete()
-      .where('id = :id AND "userId" = :userId', {
-        id,
-        userId,
-      })
+      .update(Product)
+      .set({ deletedAt, updatedAt: deletedAt })
+      .where(
+        '"id" = :id AND "userId" = :userId AND "deletedAt" IS NULL',
+        { id, userId },
+      )
+      .andWhere(
+        `date_trunc('milliseconds', "updatedAt") = :expectedUpdatedAt`,
+        { expectedUpdatedAt: new Date(expectedUpdatedAt) },
+      )
       .execute();
+
+    if (deleted.affected !== 1) {
+      throw new ConflictException(
+        'El producto cambió en otro dispositivo. Sincroniza antes de eliminarlo.',
+      );
+    }
+
+    const tombstone = await this.productsRepository.findOne({
+      where: { id, userId },
+      withDeleted: true,
+    });
+
+    if (!tombstone?.deletedAt) {
+      throw new NotFoundException(`Producto ${id} no encontrado.`);
+    }
 
     return {
       message: `Producto ${id} eliminado lógicamente.`,
+      product: tombstone,
     };
   }
 

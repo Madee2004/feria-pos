@@ -9,8 +9,8 @@ export class InventoryDB extends Dexie {
   machinery!: Table<Machinery, number>; // <-- Nueva tabla
   users!: Table<User & { passwordHash: string }, number>;
 
-  constructor() {
-    super('FeriaInventarioDB');
+  constructor(databaseName = 'FeriaInventarioDB') {
+    super(databaseName);
 
     this.version(8).stores({
       products: '++id, &sku, name, category, stock',
@@ -82,12 +82,22 @@ export class InventoryDB extends Dexie {
         '++id, name, type',
       users:
         '++id, &email',
-    }).upgrade(async (tx) => {
-      await tx.table('products').clear();
     });
 
-
-
+    this.version(12).stores({
+      products:
+        '++id, &syncId, serverId, syncStatus, ownerId, &[ownerId+sku], name, category, stock',
+      sales:
+        '++id, timestamp, paymentMethod, syncedWithBackend',
+      categories:
+        '++id, &name',
+      supplies:
+        '++id, name, category, unit',
+      machinery:
+        '++id, name, type',
+      users:
+        '++id, &email',
+    });
   }
 }
 

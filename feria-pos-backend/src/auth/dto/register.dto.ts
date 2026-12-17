@@ -14,10 +14,17 @@ export class RegisterDto {
   })
   email: string;
 
-  @IsString()
-  @MinLength(3)
-  @MaxLength(40)
-  @Matches(/^[a-zA-Z][a-zA-Z0-9_]*$/, { message: 'El usuario debe comenzar con letra y contener solo letras, números o guion bajo.' })
+  @IsString({ message: 'El nombre de usuario debe ser texto.' })
+  @MinLength(3, {
+    message: 'El nombre de usuario debe tener al menos 3 caracteres.',
+  })
+  @MaxLength(40, {
+    message: 'El nombre de usuario no puede superar 40 caracteres.',
+  })
+  @Matches(/^[a-zA-Z][a-zA-Z0-9_]*$/, {
+    message:
+      'El nombre de usuario debe comenzar con una letra y contener solo letras, números o guion bajo.',
+  })
   username: string;
 
   @IsString()

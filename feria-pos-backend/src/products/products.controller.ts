@@ -23,6 +23,7 @@ import {
 import { ProductsService } from './products.service.js';
 import { CreateProductDto } from './dto/create-product.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
+import { DeleteProductDto } from './dto/delete-product.dto.js';
 
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import {
@@ -53,6 +54,11 @@ export class ProductsController {
     return this.productsService.findAll(user.id);
   }
 
+  @Get('sync')
+  findAllForSync(@CurrentUser() user: AuthenticatedUser) {
+    return this.productsService.findAllForSync(user.id);
+  }
+
   @Get(':id')
   findOne(
     @Param('id', ParseIntPipe) id: number,
@@ -74,9 +80,14 @@ export class ProductsController {
   @HttpCode(HttpStatus.OK)
   remove(
     @Param('id', ParseIntPipe) id: number,
+    @Body() body: DeleteProductDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.productsService.remove(user.id, id);
+    return this.productsService.remove(
+      user.id,
+      id,
+      body.expectedUpdatedAt,
+    );
   }
 
 }

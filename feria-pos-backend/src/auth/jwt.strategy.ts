@@ -79,6 +79,8 @@ export class JwtStrategy extends PassportStrategy(
       id: user.id,
       email: user.email,
       name: user.name,
+      username: user.username,
+      businessName: user.businessName,
     };
   }
 }

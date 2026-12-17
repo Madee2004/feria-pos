@@ -1,4 +1,3 @@
-
 import { db } from '../db';
 import type { Product } from '../types';
 
@@ -6,15 +5,7 @@ const API_URL = (
   import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 
-export interface SyncResult {
-  uploaded: number;
-  failed: number;
-  downloaded: number;
-  updated: number;
-  errors: string[];
-}
-
-interface ServerProduct {
+export interface ServerProduct {
   id: number;
   userId: number;
   syncId: string | null;
@@ -30,6 +21,39 @@ interface ServerProduct {
   imageUrl: string | null;
   createdAt: string;
   updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface ProductSyncConflict {
+  localProductId: number;
+  kind: 'edit-vs-edit' | 'delete-vs-update' | 'remote-delete-vs-edit';
+  serverProduct: ServerProduct;
+  localUpdatedAt?: string;
+  localDeletedAt?: string | null;
+}
+
+export interface SyncResult {
+  uploaded: number;
+  failed: number;
+  downloaded: number;
+  updated: number;
+  errors: string[];
+  conflicts: ProductSyncConflict[];
+}
+
+interface DeleteProductResponse {
+  message: string;
+  product: ServerProduct;
+}
+
+class ProductApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ProductApiError';
+    this.status = status;
+  }
 }
 
 const running = new Set<number>();
@@ -68,10 +92,25 @@ function payloadOf(p: Product) {
   };
 }
 
+function payloadFromServer(p: ServerProduct) {
+  return {
+    sku: p.sku,
+    name: p.name,
+    category: p.category,
+    costPrice: money(Number(p.costPrice)),
+    salePrice: money(Number(p.salePrice)),
+    stock: p.stock,
+    minStockAlert: p.minStockAlert,
+    attributes: p.attributes ?? [],
+    productionOrigin: p.productionOrigin ?? null,
+    imageUrl: p.imageUrl,
+  };
+}
+
 async function api<T>(
   path: string,
   token: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
 ): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
     ...options,
@@ -84,7 +123,23 @@ async function api<T>(
 
   if (!response.ok) {
     const body = await response.text();
-    throw new Error(`HTTP ${response.status}: ${body.slice(0, 500)}`);
+    let message = body.slice(0, 500);
+    try {
+      const parsed: unknown = JSON.parse(body);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        'message' in parsed
+      ) {
+        const detail = parsed.message;
+        message = Array.isArray(detail)
+          ? detail.join(', ')
+          : String(detail);
+      }
+    } catch {
+      // Keep the response text when it is not JSON.
+    }
+    throw new ProductApiError(response.status, message);
   }
 
   return response.json() as Promise<T>;
@@ -92,7 +147,7 @@ async function api<T>(
 
 function localFromServer(
   p: ServerProduct,
-  ownerId: number
+  ownerId: number,
 ): Omit<Product, 'id'> {
   return {
     ownerId,
@@ -111,12 +166,294 @@ function localFromServer(
     imageUrl: p.imageUrl ?? undefined,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
+    serverUpdatedAt: p.updatedAt,
+    deletedAt: p.deletedAt ?? null,
   };
+}
+
+function addConflict(
+  result: SyncResult,
+  conflict: ProductSyncConflict,
+): void {
+  const existing = result.conflicts.find(
+    item =>
+      item.localProductId === conflict.localProductId &&
+      item.kind === conflict.kind,
+  );
+  if (existing) {
+    existing.serverProduct = conflict.serverProduct;
+    existing.localUpdatedAt = conflict.localUpdatedAt;
+    existing.localDeletedAt = conflict.localDeletedAt;
+  } else {
+    result.conflicts.push(conflict);
+  }
+}
+
+function preserveLocalImage(
+  data: Omit<Product, 'id'>,
+  existing: Product,
+): Omit<Product, 'id'> {
+  if (!data.imageUrl && existing.imageUrl?.startsWith('data:')) {
+    data.imageUrl = existing.imageUrl;
+  }
+  return data;
+}
+
+async function mergeRemoteProducts(
+  remote: ServerProduct[],
+  ownerId: number,
+  result: SyncResult,
+): Promise<Set<number>> {
+  const conflicted = new Set<number>();
+
+  for (const server of remote) {
+    if (
+      server.userId !== ownerId ||
+      !Number.isSafeInteger(server.id) ||
+      typeof server.updatedAt !== 'string'
+    ) {
+      throw new Error('Producto remoto inválido.');
+    }
+
+    await db.transaction('rw', db.products, async () => {
+      const local = await db.products
+        .where('ownerId')
+        .equals(ownerId)
+        .toArray();
+      const existing =
+        local.find(p => p.serverId === server.id) ??
+        (server.syncId
+          ? local.find(p => p.syncId === server.syncId)
+          : undefined);
+
+      if (!existing) {
+        await db.products.add(
+          localFromServer(server, ownerId) as Product,
+        );
+        result.downloaded++;
+        return;
+      }
+
+      if (server.deletedAt) {
+        if (
+          existing.syncStatus === 'pending' &&
+          !existing.deletedAt
+        ) {
+          await db.products.update(existing.id!, {
+            serverId: server.id,
+            serverUpdatedAt: server.updatedAt,
+            deletedAt: server.deletedAt,
+            syncStatus: 'error',
+          });
+          conflicted.add(existing.id!);
+          addConflict(result, {
+            localProductId: existing.id!,
+            kind: 'remote-delete-vs-edit',
+            serverProduct: server,
+            localUpdatedAt: existing.updatedAt,
+            localDeletedAt: existing.deletedAt ?? null,
+          });
+          return;
+        }
+
+        if (
+          existing.syncStatus === 'error' &&
+          existing.deletedAt
+        ) {
+          conflicted.add(existing.id!);
+          addConflict(result, {
+            localProductId: existing.id!,
+            kind: 'remote-delete-vs-edit',
+            serverProduct: server,
+            localUpdatedAt: existing.updatedAt,
+            localDeletedAt: existing.deletedAt ?? null,
+          });
+          await db.products.update(existing.id!, {
+            serverId: server.id,
+            serverUpdatedAt: server.updatedAt,
+            deletedAt: server.deletedAt,
+          });
+          return;
+        }
+
+        if (existing.deletedAt) {
+          await db.products.update(existing.id!, {
+            serverId: server.id,
+            serverUpdatedAt: server.updatedAt,
+            deletedAt: server.deletedAt,
+            syncStatus: 'synced',
+          });
+          return;
+        }
+      }
+
+      if (existing.deletedAt) {
+        if (
+          !existing.serverUpdatedAt ||
+          existing.serverUpdatedAt !== server.updatedAt
+        ) {
+          conflicted.add(existing.id!);
+          addConflict(result, {
+            localProductId: existing.id!,
+            kind: 'delete-vs-update',
+            serverProduct: server,
+            localUpdatedAt: existing.updatedAt,
+            localDeletedAt: existing.deletedAt,
+          });
+          if (existing.serverId == null) {
+            await db.products.update(existing.id!, {
+              serverId: server.id,
+            });
+          }
+          return;
+        }
+
+        await db.products.update(existing.id!, {
+          serverId: server.id,
+        });
+        return;
+      }
+
+      if (existing.syncStatus === 'pending') {
+        if (
+          existing.serverId == null &&
+          JSON.stringify(payloadOf(existing)) ===
+            JSON.stringify(payloadFromServer(server))
+        ) {
+          await db.products.update(
+            existing.id!,
+            localFromServer(server, ownerId),
+          );
+          result.updated++;
+          return;
+        }
+
+        if (
+          !existing.serverUpdatedAt ||
+          existing.serverUpdatedAt !== server.updatedAt
+        ) {
+          conflicted.add(existing.id!);
+          addConflict(result, {
+            localProductId: existing.id!,
+            kind: 'edit-vs-edit',
+            serverProduct: server,
+            localUpdatedAt: existing.updatedAt,
+            localDeletedAt: existing.deletedAt ?? null,
+          });
+          if (existing.serverId == null) {
+            await db.products.update(existing.id!, {
+              serverId: server.id,
+            });
+          }
+        }
+        return;
+      }
+
+      const data = preserveLocalImage(
+        localFromServer(server, ownerId),
+        existing,
+      );
+      await db.products.update(existing.id!, data);
+      result.updated++;
+    });
+  }
+
+  return conflicted;
+}
+
+function validateSavedProduct(
+  saved: ServerProduct,
+  ownerId: number,
+  syncId: string,
+): void {
+  if (
+    !Number.isSafeInteger(saved.id) ||
+    saved.userId !== ownerId ||
+    (saved.syncId != null && saved.syncId !== syncId)
+  ) {
+    throw new Error('Respuesta del servidor inconsistente.');
+  }
+}
+
+export async function resolveProductSyncConflict(
+  ownerId: number,
+  accessToken: string,
+  conflict: ProductSyncConflict,
+  resolution: 'local' | 'server',
+): Promise<void> {
+  const local = await db.products.get(conflict.localProductId);
+  if (
+    !local ||
+    local.ownerId !== ownerId ||
+    !local.syncId ||
+    conflict.serverProduct.userId !== ownerId ||
+    (local.serverId !== conflict.serverProduct.id &&
+      local.syncId !== conflict.serverProduct.syncId) ||
+    (conflict.localUpdatedAt !== undefined &&
+      local.updatedAt !== conflict.localUpdatedAt) ||
+    (conflict.localDeletedAt !== undefined &&
+      (local.deletedAt ?? null) !== conflict.localDeletedAt)
+  ) {
+    throw new Error('El conflicto ya no corresponde a la cuenta activa.');
+  }
+
+  if (conflict.serverProduct.deletedAt) {
+    throw new Error(
+      'El servidor eliminó este producto. Los cambios locales se conservan como tombstone para recuperación futura.',
+    );
+  }
+
+  if (resolution === 'server') {
+    const data = preserveLocalImage(
+      localFromServer(conflict.serverProduct, ownerId),
+      local,
+    );
+    await db.products.update(local.id!, data);
+    return;
+  }
+
+  const expectedUpdatedAt = conflict.serverProduct.updatedAt;
+  let saved: ServerProduct;
+
+  if (local.deletedAt) {
+    const response = await api<DeleteProductResponse>(
+      `/products/${conflict.serverProduct.id}`,
+      accessToken,
+      {
+        method: 'DELETE',
+        body: JSON.stringify({ expectedUpdatedAt }),
+      },
+    );
+    saved = response.product;
+    if (!saved.deletedAt) {
+      throw new Error('El servidor no confirmó el borrado lógico.');
+    }
+  } else {
+    saved = await api<ServerProduct>(
+      `/products/${conflict.serverProduct.id}`,
+      accessToken,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          ...payloadOf(local),
+          expectedUpdatedAt,
+        }),
+      },
+    );
+  }
+
+  validateSavedProduct(saved, ownerId, local.syncId);
+  await db.products.update(local.id!, {
+    serverId: saved.id,
+    serverUpdatedAt: saved.updatedAt,
+    deletedAt: saved.deletedAt ?? null,
+    syncStatus: 'synced',
+  });
 }
 
 export async function syncPendingProducts(
   ownerId: number,
-  accessToken: string
+  accessToken: string,
 ): Promise<SyncResult> {
   if (!Number.isSafeInteger(ownerId) || !accessToken) {
     throw new Error('Sesión inválida.');
@@ -134,9 +471,23 @@ export async function syncPendingProducts(
     downloaded: 0,
     updated: 0,
     errors: [],
+    conflicts: [],
   };
 
   try {
+    const initialRemote = await api<ServerProduct[]>(
+      '/products/sync',
+      accessToken,
+    );
+    if (!Array.isArray(initialRemote)) {
+      throw new Error('El servidor no devolvió una lista.');
+    }
+    const conflicted = await mergeRemoteProducts(
+      initialRemote,
+      ownerId,
+      result,
+    );
+
     const pending = await db.products
       .where('ownerId')
       .equals(ownerId)
@@ -148,61 +499,118 @@ export async function syncPendingProducts(
         if (item.id === undefined || !item.syncId) {
           throw new Error('Producto sin identificador.');
         }
+        if (conflicted.has(item.id)) continue;
+        const syncId = item.syncId;
 
         const current = await db.products.get(item.id);
         if (
           !current ||
           current.ownerId !== ownerId ||
-          current.syncStatus !== 'pending'
+          current.syncStatus !== 'pending' ||
+          current.syncId !== syncId
         ) continue;
 
-        const payload = payloadOf(current);
-        const snapshot = JSON.stringify(payload);
-
-        const saved = current.serverId != null
-          ? await api<ServerProduct>(
-              `/products/${current.serverId}`,
-              accessToken,
-              {
-                method: 'PATCH',
-                body: JSON.stringify(payload),
-              }
-            )
-          : await api<ServerProduct>(
-              '/products',
-              accessToken,
-              {
-                method: 'POST',
-                body: JSON.stringify({
-                  ...payload,
-                  syncId: current.syncId,
-                }),
-              }
-            );
-
-        if (
-          !Number.isSafeInteger(saved.id) ||
-          saved.userId !== ownerId ||
-          (saved.syncId != null &&
-            saved.syncId !== current.syncId)
-        ) {
-          throw new Error('Respuesta del servidor inconsistente.');
+        if (current.deletedAt && current.serverId == null) {
+          await db.products.update(item.id, {
+            syncStatus: 'synced',
+          });
+          continue;
         }
+
+        if (current.serverId != null && !current.serverUpdatedAt) {
+          const server = initialRemote.find(
+            p => p.id === current.serverId,
+          );
+          if (server) {
+            addConflict(result, {
+              localProductId: item.id,
+              kind: current.deletedAt
+                ? 'delete-vs-update'
+                : 'edit-vs-edit',
+              serverProduct: server,
+              localUpdatedAt: current.updatedAt,
+              localDeletedAt: current.deletedAt ?? null,
+            });
+            conflicted.add(item.id);
+            continue;
+          }
+          throw new Error(
+            'No se pudo confirmar la versión remota del producto.',
+          );
+        }
+
+        let saved: ServerProduct;
+        if (current.deletedAt) {
+          const response = await api<DeleteProductResponse>(
+            `/products/${current.serverId}`,
+            accessToken,
+            {
+              method: 'DELETE',
+              body: JSON.stringify({
+                expectedUpdatedAt: current.serverUpdatedAt,
+              }),
+            },
+          );
+          saved = response.product;
+          if (!saved.deletedAt) {
+            throw new Error(
+              'El servidor no confirmó el borrado lógico.',
+            );
+          }
+        } else {
+          const payload = payloadOf(current);
+          saved = current.serverId != null
+            ? await api<ServerProduct>(
+                `/products/${current.serverId}`,
+                accessToken,
+                {
+                  method: 'PATCH',
+                  body: JSON.stringify({
+                    ...payload,
+                    expectedUpdatedAt: current.serverUpdatedAt,
+                  }),
+                },
+              )
+            : await api<ServerProduct>(
+                '/products',
+                accessToken,
+                {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    ...payload,
+                    syncId,
+                  }),
+                },
+              );
+        }
+
+        validateSavedProduct(saved, ownerId, syncId);
 
         await db.transaction('rw', db.products, async () => {
           const latest = await db.products.get(item.id!);
-
           if (
             !latest ||
             latest.ownerId !== ownerId ||
-            latest.syncId !== current.syncId
+            latest.syncId !== syncId
           ) return;
 
-          const unchanged =
-            JSON.stringify(payloadOf(latest)) === snapshot;
+          if (current.deletedAt) {
+            await db.products.update(item.id!, {
+              serverId: saved.id,
+              serverUpdatedAt: saved.updatedAt,
+              deletedAt: saved.deletedAt,
+              syncStatus: 'synced',
+            });
+            return;
+          }
 
+          const unchanged =
+            JSON.stringify(payloadOf(latest)) ===
+            JSON.stringify(payloadOf(current));
           await db.products.update(item.id!, {
             serverId: saved.id,
+            serverUpdatedAt: saved.updatedAt,
+            updatedAt: unchanged ? saved.updatedAt : latest.updatedAt,
             syncStatus: unchanged ? 'synced' : 'pending',
           });
         });
@@ -212,84 +620,20 @@ export async function syncPendingProducts(
         const message = `${item.sku}: ${
           error instanceof Error ? error.message : String(error)
         }`;
-
         console.error('Error sincronizando:', message);
         result.failed++;
         result.errors.push(message);
       }
     }
 
-    const remote = await api<ServerProduct[]>(
-      '/products',
-      accessToken
+    const latestRemote = await api<ServerProduct[]>(
+      '/products/sync',
+      accessToken,
     );
-
-    if (!Array.isArray(remote)) {
+    if (!Array.isArray(latestRemote)) {
       throw new Error('El servidor no devolvió una lista.');
     }
-
-    for (const server of remote) {
-      try {
-        if (
-          server.userId !== ownerId ||
-          !Number.isSafeInteger(server.id)
-        ) {
-          throw new Error('Producto remoto inválido.');
-        }
-
-        await db.transaction('rw', db.products, async () => {
-          const local = await db.products
-            .where('ownerId')
-            .equals(ownerId)
-            .toArray();
-
-          const existing =
-            local.find(p => p.serverId === server.id) ??
-            (
-              server.syncId
-                ? local.find(p => p.syncId === server.syncId)
-                : undefined
-            );
-
-          if (existing) {
-            if (existing.syncStatus !== 'synced') return;
-
-            const data = localFromServer(server, ownerId);
-
-            if (
-              !data.imageUrl &&
-              existing.imageUrl?.startsWith('data:')
-            ) {
-              data.imageUrl = existing.imageUrl;
-            }
-
-            await db.products.update(existing.id!, data);
-            result.updated++;
-            return;
-          }
-
-          if (local.some(p => p.sku === server.sku)) {
-            throw new Error(
-              `SKU ${server.sku} ya existe localmente.`
-            );
-          }
-
-          await db.products.add(
-            localFromServer(server, ownerId) as Product
-          );
-
-          result.downloaded++;
-        });
-      } catch (error) {
-        const message = `${server.sku}: ${
-          error instanceof Error ? error.message : String(error)
-        }`;
-
-        console.error('Error descargando:', message);
-        result.failed++;
-        result.errors.push(message);
-      }
-    }
+    await mergeRemoteProducts(latestRemote, ownerId, result);
 
     return result;
   } finally {

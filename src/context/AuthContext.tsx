@@ -2,10 +2,17 @@
 import {
   createContext,
   useContext,
+  useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
-import type { AuthUser } from '../services/api';
+import {
+  getUserProfile,
+  updateUserProfile,
+  type AuthUser,
+  type ProfileUpdate,
+} from '../services/api';
 
 interface AuthSession {
   user: AuthUser;
@@ -15,7 +22,10 @@ interface AuthSession {
 interface AuthContextValue {
   user: AuthUser | null;
   accessToken: string | null;
+  profileReady: boolean;
   login: (user: AuthUser, token: string) => void;
+  refreshProfile: () => Promise<void>;
+  updateProfile: (updates: ProfileUpdate) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -49,8 +59,19 @@ function loadSession(): AuthSession | null {
       return null;
     }
 
+    const parsedUser = user as AuthUser;
     return {
-      user: user as AuthUser,
+      user: {
+        ...parsedUser,
+        username:
+          typeof parsedUser.username === 'string'
+            ? parsedUser.username
+            : null,
+        businessName:
+          typeof parsedUser.businessName === 'string'
+            ? parsedUser.businessName
+            : parsedUser.name,
+      },
       accessToken: token,
     };
   } catch {
@@ -66,8 +87,52 @@ export function AuthProvider({
   const [session, setSession] = useState<AuthSession | null>(
     loadSession,
   );
+  const [profileReady, setProfileReady] = useState(false);
+  const skipProfileRefreshToken = useRef<string | null>(null);
+
+  useEffect(() => {
+    const accessToken = session?.accessToken;
+    if (!accessToken) return;
+
+    if (skipProfileRefreshToken.current === accessToken) {
+      skipProfileRefreshToken.current = null;
+      return;
+    }
+
+    let active = true;
+
+    getUserProfile(accessToken)
+      .then((profile) => {
+        if (
+          !active ||
+          localStorage.getItem('auth_token') !== accessToken
+        ) return;
+
+        localStorage.setItem('auth_user', JSON.stringify(profile));
+        setSession((current) =>
+          current?.accessToken === accessToken
+            ? { ...current, user: profile }
+            : current,
+        );
+        setProfileReady(true);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setProfileReady(false);
+          console.error(
+            'No se pudo actualizar el perfil de la cuenta:',
+            error,
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [session?.accessToken]);
 
   const login = (user: AuthUser, token: string) => {
+    skipProfileRefreshToken.current = token;
     localStorage.setItem('auth_user', JSON.stringify(user));
     localStorage.setItem('auth_token', token);
     localStorage.setItem('user_email', user.email);
@@ -76,6 +141,49 @@ export function AuthProvider({
       user,
       accessToken: token,
     });
+    setProfileReady(true);
+  };
+
+  const refreshProfile = async (): Promise<void> => {
+    const accessToken = session?.accessToken;
+    if (!accessToken) {
+      throw new Error('Inicia sesión para consultar tu perfil.');
+    }
+
+    const profile = await getUserProfile(accessToken);
+    if (localStorage.getItem('auth_token') !== accessToken) return;
+
+    localStorage.setItem('auth_user', JSON.stringify(profile));
+    setSession((current) =>
+      current?.accessToken === accessToken
+        ? { ...current, user: profile }
+        : current,
+    );
+    setProfileReady(true);
+  };
+
+  const updateProfile = async (
+    updates: ProfileUpdate,
+  ): Promise<void> => {
+    const accessToken = session?.accessToken;
+    if (!accessToken) {
+      throw new Error('Inicia sesión para editar tu cuenta.');
+    }
+    if (!profileReady) {
+      throw new Error(
+        'No se pudo confirmar el perfil actual. Vuelve a cargarlo antes de guardar.',
+      );
+    }
+
+    const profile = await updateUserProfile(accessToken, updates);
+    if (localStorage.getItem('auth_token') !== accessToken) return;
+
+    localStorage.setItem('auth_user', JSON.stringify(profile));
+    setSession((current) =>
+      current?.accessToken === accessToken
+        ? { ...current, user: profile }
+        : current,
+    );
   };
 
   const logout = async (): Promise<void> => {
@@ -109,6 +217,7 @@ export function AuthProvider({
       localStorage.removeItem('user_email');
 
       setSession(null);
+      setProfileReady(false);
     }
   };
 
@@ -117,7 +226,10 @@ export function AuthProvider({
       value={{
         user: session?.user ?? null,
         accessToken: session?.accessToken ?? null,
+        profileReady,
         login,
+        refreshProfile,
+        updateProfile,
         logout,
       }}
     >

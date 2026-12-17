@@ -39,6 +39,7 @@ export const LoginModal: React.FC<Props> = ({
   const [view, setView] = useState<AuthView>('login');
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [captchaToken, setCaptchaToken] = useState('');
@@ -97,6 +98,24 @@ export const LoginModal: React.FC<Props> = ({
     }
   };
 
+  const validateUsername = () => {
+    const cleanUsername = username.trim();
+
+    if (cleanUsername.length < 3 || cleanUsername.length > 40) {
+      throw new Error(
+        'El nombre de usuario debe tener entre 3 y 40 caracteres.',
+      );
+    }
+
+    if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(cleanUsername)) {
+      throw new Error(
+        'El nombre de usuario debe comenzar con una letra y contener solo letras, números o guion bajo.',
+      );
+    }
+
+    return cleanUsername;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loading) return;
@@ -135,11 +154,13 @@ export const LoginModal: React.FC<Props> = ({
             throw new Error('Ingresa tu nombre o marca.');
           }
 
+          const cleanUsername = validateUsername();
           validatePassword();
 
           const result = await registerUser(
             cleanEmail,
             name.trim(),
+            cleanUsername,
             password,
             captchaToken,
           );
@@ -322,6 +343,45 @@ export const LoginModal: React.FC<Props> = ({
                   style={inputStyle}
                 />
               </div>
+            </div>
+          )}
+
+          {view === 'register' && (
+            <div>
+              <label
+                htmlFor="register-username"
+                className="text-xs font-bold block mb-1"
+              >
+                Nombre de usuario:
+              </label>
+              <div className="relative">
+                <UserIcon
+                  size={16}
+                  className="absolute left-3 top-3"
+                  style={{ color: 'var(--text-muted)' }}
+                />
+                <input
+                  id="register-username"
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={40}
+                  autoComplete="username"
+                  pattern="[A-Za-z][A-Za-z0-9_]{2,39}"
+                  title="Comienza con una letra y usa solo letras, números o guion bajo."
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="ejemplo_123"
+                  className="w-full pl-9 pr-3 py-2.5 text-xs rounded-xl border outline-none"
+                  style={inputStyle}
+                />
+              </div>
+              <p
+                className="text-[10px] mt-1"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                3–40 caracteres; comienza con letra y usa letras, números o _.
+              </p>
             </div>
           )}
 

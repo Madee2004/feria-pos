@@ -120,7 +120,9 @@ export interface Product {
   serverId?: number;
   syncStatus?: 'pending' | 'synced' | 'error';
   updatedAt?: string;
+  serverUpdatedAt?: string;
   syncId?: string;
+  deletedAt?: string | null;
 }
 
 export interface CartItem {

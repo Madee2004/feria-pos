@@ -48,6 +48,13 @@ export interface AuthUser {
   id: number;
   email: string;
   name: string;
+  username: string | null;
+  businessName: string;
+}
+
+export interface ProfileUpdate {
+  username?: string;
+  businessName?: string;
 }
 
 export interface LoginResponse {
@@ -114,15 +121,78 @@ export function loginUser(
 export function registerUser(
   email: string,
   name: string,
+  username: string,
   password: string,
   turnstileToken: string,
 ): Promise<RegisterResponse> {
   return authRequest<RegisterResponse>('register', {
     email,
     name,
+    username,
     password,
     turnstileToken,
   });
+}
+
+export function getUserProfile(
+  accessToken: string,
+): Promise<AuthUser> {
+  return authenticatedAuthRequest<AuthUser>(
+    'GET',
+    accessToken,
+  );
+}
+
+export function updateUserProfile(
+  accessToken: string,
+  updates: ProfileUpdate,
+): Promise<AuthUser> {
+  return authenticatedAuthRequest<AuthUser>(
+    'PATCH',
+    accessToken,
+    updates,
+  );
+}
+
+async function authenticatedAuthRequest<T>(
+  method: 'GET' | 'PATCH',
+  accessToken: string,
+  body?: ProfileUpdate,
+): Promise<T> {
+  let response: Response;
+
+  try {
+    response = await fetch(`${API_URL}/auth/profile`, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+        ...(body && { 'Content-Type': 'application/json' }),
+      },
+      ...(body && { body: JSON.stringify(body) }),
+    });
+  } catch {
+    throw new Error(
+      'No se pudo conectar con el servidor. Verifica que NestJS esté ejecutándose.',
+    );
+  }
+
+  const data: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    const errorData = data as {
+      message?: string | string[];
+    } | null;
+    const message = errorData?.message;
+
+    throw new Error(
+      Array.isArray(message)
+        ? message.join(', ')
+        : message || `Error HTTP ${response.status}`,
+    );
+  }
+
+  return data as T;
 }
 
 export function requestVerificationCode(

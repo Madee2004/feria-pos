@@ -15,16 +15,20 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   onApplyTheme: (themeName: string) => void;
+  businessName: string;
+  onSaveBusinessName?: (name: string) => Promise<void>;
   onLogoChange?: (logo: string | null) => void;
   onBrandNameChange?: (name: string) => void;
 }
 
-export const ThemeCustomizerModal: React.FC<Props> = ({ 
-  isOpen, 
-  onClose, 
-  onApplyTheme, 
+export const ThemeCustomizerModal: React.FC<Props> = ({
+  isOpen,
+  onClose,
+  onApplyTheme,
+  businessName,
+  onSaveBusinessName,
   onLogoChange,
-  onBrandNameChange
+  onBrandNameChange,
 }) => {
   const [colors, setColors] = useState<CustomThemeColors>(() => {
     const saved = localStorage.getItem('custom-theme-colors');
@@ -42,9 +46,9 @@ export const ThemeCustomizerModal: React.FC<Props> = ({
     };
   });
 
-  const [brandName, setBrandName] = useState<string>(() => {
-    return localStorage.getItem('brand-name') || '';
-  });
+  const [brandName, setBrandName] = useState(businessName);
+  const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const [brandLogo, setBrandLogo] = useState<string | null>(() => localStorage.getItem('brand-logo') || null);
 
@@ -83,8 +87,12 @@ export const ThemeCustomizerModal: React.FC<Props> = ({
 
   const handleBrandNameChange = (val: string) => {
     setBrandName(val);
-    localStorage.setItem('brand-name', val);
-    if (onBrandNameChange) onBrandNameChange(val);
+    setSaveError('');
+
+    if (!onSaveBusinessName) {
+      localStorage.setItem('brand-name', val);
+      onBrandNameChange?.(val);
+    }
   };
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -223,9 +231,34 @@ export const ThemeCustomizerModal: React.FC<Props> = ({
     onApplyTheme('custom');
   };
 
-  const handleSaveAndApply = () => {
+  const handleSaveAndApply = async () => {
+    if (onSaveBusinessName) {
+      const cleanName = brandName.trim();
+      if (!cleanName) {
+        setSaveError('El nombre del emprendimiento no puede estar vacío.');
+        return;
+      }
+
+      setSaving(true);
+      setSaveError('');
+      try {
+        await onSaveBusinessName(cleanName);
+        onBrandNameChange?.(cleanName);
+      } catch (error) {
+        setSaveError(
+          error instanceof Error
+            ? error.message
+            : 'No se pudo guardar el nombre del emprendimiento.',
+        );
+        return;
+      } finally {
+        setSaving(false);
+      }
+    } else {
+      localStorage.setItem('brand-name', brandName);
+    }
+
     localStorage.setItem('custom-theme-colors', JSON.stringify(colors));
-    localStorage.setItem('brand-name', brandName);
     localStorage.setItem('app-theme', 'custom');
     document.documentElement.setAttribute('data-theme', 'custom');
     applyColorsToDOM(colors);
@@ -274,7 +307,8 @@ export const ThemeCustomizerModal: React.FC<Props> = ({
                 type="text"
                 value={brandName}
                 onChange={(e) => handleBrandNameChange(e.target.value)}
-                placeholder="Por defecto: FeriaPOS"
+                maxLength={255}
+                placeholder="Nombre del emprendimiento"
                 className="w-full border rounded-xl p-2 text-xs font-bold outline-none"
                 style={{ 
                   backgroundColor: 'var(--bg-card)', 
@@ -282,6 +316,28 @@ export const ThemeCustomizerModal: React.FC<Props> = ({
                   color: 'var(--text-primary)' 
                 }}
               />
+              {onSaveBusinessName &&
+                localStorage.getItem('brand-name')?.trim() &&
+                localStorage.getItem('brand-name')?.trim() !==
+                  businessName && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBrandName(
+                        localStorage.getItem('brand-name')?.trim() ?? '',
+                      )
+                    }
+                    className="text-[10px] mt-1 underline cursor-pointer"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    Importar nombre guardado en este dispositivo
+                  </button>
+                )}
+              {saveError && (
+                <p role="alert" className="text-[10px] mt-1 text-red-500">
+                  {saveError}
+                </p>
+              )}
             </div>
 
             {/* Subir Logo */}
@@ -504,10 +560,15 @@ export const ThemeCustomizerModal: React.FC<Props> = ({
           <button
             type="button"
             onClick={handleSaveAndApply}
+            disabled={saving}
             className="flex-1 py-2.5 rounded-2xl text-xs font-bold text-white shadow-sm flex items-center justify-center gap-1.5 cursor-pointer transition"
-            style={{ backgroundColor: 'var(--accent)' }}
+            style={{
+              backgroundColor: 'var(--accent)',
+              opacity: saving ? 0.6 : 1,
+            }}
           >
-            <Check size={15} /> Guardar Ajustes
+            <Check size={15} />
+            {saving ? 'Guardando…' : 'Guardar Ajustes'}
           </button>
         </div>
       </div>

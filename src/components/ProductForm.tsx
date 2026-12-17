@@ -5,6 +5,7 @@ import type { ProductAttribute } from '../types';
 import { CostCalculatorModal } from './CostCalculatorModal';
 import { Plus, Trash2, Check, Calculator, Upload, Image as ImageIcon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { compressProductImage } from '../services/productImages';
 
 interface Props {
   onSuccess?: () => void;
@@ -130,15 +131,15 @@ export const ProductForm: React.FC<Props> = ({
     }
   };
 
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      setImageUrl(reader.result as string);
-    };
-    reader.readAsDataURL(file);
+    try {
+      setImageUrl(await compressProductImage(file));
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'No se pudo procesar la imagen.');
+    }
   };
 
   const generateQuickSku = () => {

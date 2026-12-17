@@ -1,7 +1,8 @@
-import { Injectable, UnauthorizedException, ConflictException, HttpException, HttpStatus } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ConflictException, HttpException, HttpStatus, NotFoundException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'node:crypto';
 import { UsersService } from '../users/users.service.js';
+import type { User } from '../users/user.entity.js';
 import * as bcrypt from 'bcrypt';
 import { EmailActivationService } from './email-activation.service.js';
 import { AccessLogService } from './access-log.service.js';
@@ -14,9 +15,10 @@ export class AuthService {
     const normalizedUsername = username.trim().toLowerCase();
     if (await this.usersService.findByEmail(normalizedEmail)) throw new ConflictException('Este correo electrónico ya está registrado.');
     if (await this.usersService.findByUsername(normalizedUsername)) throw new ConflictException('Este nombre de usuario ya está registrado.');
+    const cleanName = name.trim();
     const passwordHash = await bcrypt.hash(pass, 12);
     const newUser = await this.usersService.create({ email: normalizedEmail, username: normalizedUsername,
-      name: name.trim(), passwordHash, emailVerifiedAt: null, tokenVersion: 0 });
+      name: cleanName, businessName: cleanName, passwordHash, emailVerifiedAt: null, tokenVersion: 0 });
     await this.emailActivationService.requestCode(newUser.email);
     return { message: 'Cuenta creada. Debes verificar tu correo electrónico para activarla.', requiresVerification: true, email: newUser.email };
   }
@@ -47,7 +49,25 @@ export class AuthService {
     const sessionId = randomUUID();
     const payload = { sub: user.id, email: user.email, tokenVersion: user.tokenVersion, sessionId };
     await this.logs.record('INGRESO', user.username ?? user.email, user.id, ip, browser, sessionId);
-    return { accessToken: this.jwtService.sign(payload), user: { id: user.id, email: user.email, name: user.name, username: user.username } };
+    return { accessToken: this.jwtService.sign(payload), user: { id: user.id, email: user.email, name: user.name, username: user.username, businessName: user.businessName } };
+  }
+  async getProfile(userId: number) {
+    const user = await this.usersService.findById(userId);
+    if (!user) throw new NotFoundException('No se encontró la cuenta.');
+    return this.profileOf(user);
+  }
+  async updateProfile(userId: number, changes: { username?: string; businessName?: string }) {
+    const user = await this.usersService.updateProfile(userId, changes);
+    return this.profileOf(user);
+  }
+  private profileOf(user: User) {
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      username: user.username,
+      businessName: user.businessName,
+    };
   }
   async logout(userId: number, sessionId: string | undefined, ip: string | null, browser: string | null) {
     const user = await this.usersService.findById(userId);

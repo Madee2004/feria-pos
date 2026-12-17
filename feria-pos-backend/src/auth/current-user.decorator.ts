@@ -7,6 +7,8 @@ export interface AuthenticatedUser {
   id: number;
   email: string;
   name: string;
+  username?: string | null;
+  businessName?: string;
 }
 
 export const CurrentUser = createParamDecorator(

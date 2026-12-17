@@ -38,7 +38,11 @@ export const QuickPOS: React.FC = () => {
     () =>
       ownerId === undefined
         ? []
-        : db.products.where('ownerId').equals(ownerId).toArray(),
+        : db.products
+            .where('ownerId')
+            .equals(ownerId)
+            .filter(product => !product.deletedAt)
+            .toArray(),
     [ownerId]
   ) ?? [];
 
@@ -59,7 +63,8 @@ export const QuickPOS: React.FC = () => {
   const addToCart = (product: Product) => {
     if (
       ownerId === undefined ||
-      product.ownerId !== ownerId
+      product.ownerId !== ownerId ||
+      product.deletedAt
     ) {
       alert('Este producto no pertenece a la cuenta activa.');
       return;
@@ -118,6 +123,7 @@ export const QuickPOS: React.FC = () => {
     const product = await db.products
       .where('[ownerId+sku]')
       .equals([ownerId, sku.trim()])
+      .filter(item => !item.deletedAt)
       .first();
 
     if (product) {
@@ -173,7 +179,11 @@ export const QuickPOS: React.FC = () => {
 
           const product = await db.products.get(productId);
 
-          if (!product || product.ownerId !== saleOwnerId) {
+          if (
+            !product ||
+            product.ownerId !== saleOwnerId ||
+            product.deletedAt
+          ) {
             throw new Error(
               `Producto "${item.product.name}" no autorizado para esta cuenta.`
             );
