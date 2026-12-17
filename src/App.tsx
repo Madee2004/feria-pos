@@ -9,6 +9,12 @@ import { CategoriesManager } from './components/CategoriesManager';
 import { QuickPOS } from './components/QuickPOS';
 import { HolaPage } from './components/hola';
 import { AuthProvider } from './context/AuthContext';
+import { useAuth } from './context/AuthContext';
+import {
+  startAutomaticProductSync,
+  type AutomaticSyncStatus,
+} from './services/productSync';
+import { AlertTriangle, Cloud, CloudOff, RefreshCw } from 'lucide-react';
 
 type Tab =
   | 'pos'
@@ -31,6 +37,9 @@ const pageTitles: Record<Tab, string> = {
 
 function AppShell() {
   const [activeTab, setActiveTab] = useState<Tab>('inventory');
+  const { user, accessToken } = useAuth();
+  const [syncStatus, setSyncStatus] =
+    useState<AutomaticSyncStatus | null>(null);
 
   useEffect(() => {
     document.title = pageTitles[activeTab] || 'FeriaPOS';
@@ -103,6 +112,34 @@ function AppShell() {
     }
   }, []);
 
+  useEffect(() => {
+    if (!user || !accessToken) {
+      setSyncStatus(null);
+      return;
+    }
+
+    const controller = startAutomaticProductSync(
+      user.id,
+      accessToken,
+      setSyncStatus,
+    );
+    return () => controller.stop();
+  }, [user?.id, accessToken]);
+
+  const syncStatusLabel = {
+    offline: 'Sin conexión; cambios guardados localmente',
+    syncing: 'Sincronizando productos',
+    synced: 'Productos sincronizados',
+    error: 'Sincronización pendiente de revisión',
+  };
+  const SyncIcon = syncStatus?.state === 'offline'
+    ? CloudOff
+    : syncStatus?.state === 'syncing'
+      ? RefreshCw
+      : syncStatus?.state === 'error'
+        ? AlertTriangle
+        : Cloud;
+
   return (
     <div
       className="min-h-screen w-full overflow-x-hidden transition-colors duration-200"
@@ -112,6 +149,25 @@ function AppShell() {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
       />
+      {user && syncStatus && (
+        <div className="max-w-6xl mx-auto px-3 py-1 text-right">
+          <span
+            role="status"
+            className="inline-flex items-center gap-1 text-[10px]"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <SyncIcon
+              size={12}
+              className={syncStatus.state === 'syncing' ? 'animate-spin' : ''}
+              aria-hidden="true"
+            />
+            {syncStatusLabel[syncStatus.state]}
+            {syncStatus.state === 'synced' &&
+              syncStatus.hasPendingChanges &&
+              ' · cambios nuevos en cola'}
+          </span>
+        </div>
+      )}
 
       <main className="max-w-6xl mx-auto px-3 sm:px-4 py-4 sm:py-5 pb-24 md:pb-12 w-full overflow-x-hidden box-border">
 

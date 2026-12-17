@@ -64,7 +64,16 @@ export class UsersService {
       email: userData.email?.trim().toLowerCase(),
     });
 
-    return this.userRepository.save(user);
+    try {
+      return await this.userRepository.save(user);
+    } catch (error) {
+      if (this.isUniqueViolation(error)) {
+        throw new ConflictException(
+          'El correo electrónico o nombre de usuario ya está registrado.',
+        );
+      }
+      throw error;
+    }
   }
 
   async updateProfile(

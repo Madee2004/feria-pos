@@ -44,7 +44,6 @@ export const LoginModal: React.FC<Props> = ({
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [captchaToken, setCaptchaToken] = useState('');
-  const [loginFailures, setLoginFailures] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -150,7 +149,6 @@ export const LoginModal: React.FC<Props> = ({
           }
 
           onLoginSuccess(result.user, result.accessToken);
-          setLoginFailures(0);
           setPassword('');
           onClose();
           break;
@@ -235,13 +233,8 @@ export const LoginModal: React.FC<Props> = ({
         err instanceof AuthApiError &&
         err.status === 401
       ) {
-        const failures = Math.min(loginFailures + 1, 3);
-        const remaining = Math.max(0, 3 - failures);
-        setLoginFailures(failures);
         setError(
-          failures >= 3
-            ? 'No se pudo iniciar sesión. Si la cuenta existe, puede estar bloqueada durante 15 minutos. Verifica los datos y vuelve a intentar después.'
-            : `No se pudo iniciar sesión. Si la cuenta existe, te quedan hasta ${remaining} intentos en este formulario antes del bloqueo de 15 minutos. El servidor también considera los intentos anteriores.`,
+          'No se pudo iniciar sesión. Revisa tus datos. El servidor aplica un bloqueo temporal después de tres fallos consecutivos; el conteo puede incluir intentos previos desde otros dispositivos.',
         );
       } else {
         setError(

@@ -27,3 +27,4 @@ dist-ssr
 *.sln
 *.sw?
 .neon
+feria-backend-k8s-v3.tar

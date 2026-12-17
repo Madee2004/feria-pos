@@ -5,6 +5,7 @@ import type {
   MaterialSupply,
   SupplyUnitType
 } from '../types';
+import { validateSupplyForm } from '../utils/formValidation';
 
 type UnitOption = {
   value: string;
@@ -136,16 +137,21 @@ export const SuppliesManager: React.FC = () => {
     event.preventDefault();
     setError('');
 
-    if (!form.name.trim() || !form.category.trim()) {
-      setError('Ingresa el nombre y la categoría.');
+    const validationError = validateSupplyForm(form);
+    if (validationError) {
+      setError(validationError);
       return;
     }
 
-    if (
-      !Number.isFinite(cost) || cost < 0 ||
-      !Number.isFinite(capacity) || capacity <= 0
-    ) {
-      setError('El costo debe ser válido y la cantidad mayor a cero.');
+    const duplicate = supplies.find(supply =>
+      supply.id !== editingId &&
+      supply.name.trim().toLocaleLowerCase() ===
+        form.name.trim().toLocaleLowerCase() &&
+      supply.category.trim().toLocaleLowerCase() ===
+        form.category.trim().toLocaleLowerCase()
+    );
+    if (duplicate) {
+      setError('Ya existe un insumo con ese nombre en la categoría seleccionada.');
       return;
     }
 

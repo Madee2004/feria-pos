@@ -40,4 +40,11 @@ describe('RegisterDto username', () => {
       0,
     );
   });
+
+  it('rejects a whitespace-only display name', async () => {
+    const errors = await validate(
+      Object.assign(createDto('seller'), { name: '   ' }),
+    );
+    expect(errors.some(error => error.property === 'name')).toBe(true);
+  });
 });

@@ -1,4 +1,5 @@
 import type { Repository, UpdateResult } from 'typeorm';
+import { CreateProductDto } from './dto/create-product.dto.js';
 import { Product } from './product.entity.js';
 import { ProductsService } from './products.service.js';
 
@@ -59,6 +60,20 @@ describe('ProductsService logical deletion and sync', () => {
       order: { id: 'DESC' },
     });
   });
+
+  it.each(['', '   '])(
+    'does not normalize an empty SKU into a stored identifier',
+    async sku => {
+      await expect(
+        service.create(
+          17,
+          Object.assign(new CreateProductDto(), { sku }),
+        ),
+      ).rejects.toThrow('El SKU es obligatorio.');
+
+      expect(repository.findOne).not.toHaveBeenCalled();
+    },
+  );
 
   it('does not allow one user to delete another user product', async () => {
     vi.mocked(repository.findOne).mockResolvedValue(null);

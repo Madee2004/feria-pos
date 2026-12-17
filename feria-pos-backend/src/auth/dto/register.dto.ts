@@ -29,6 +29,9 @@ export class RegisterDto {
 
   @IsString()
   @IsNotEmpty()
+  @Matches(/\S/, {
+    message: 'El nombre o marca no puede estar vacío.',
+  })
   @MaxLength(100)
   name: string;
 

@@ -57,6 +57,21 @@ describe('UsersService', () => {
     expect(userRepository.save).toHaveBeenCalled();
   });
 
+  it('returns a clear conflict for duplicate registration identifiers', async () => {
+    vi.mocked(userRepository.save).mockRejectedValue({
+      driverError: { code: '23505' },
+    } as never);
+
+    await expect(
+      service.create({
+        email: 'seller@example.com',
+        username: 'seller',
+      }),
+    ).rejects.toThrow(
+      'El correo electrónico o nombre de usuario ya está registrado.',
+    );
+  });
+
   it('normalizes username and changes only the profile fields', async () => {
     const user = {
       id: 4,

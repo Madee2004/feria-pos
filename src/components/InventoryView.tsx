@@ -5,6 +5,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import type { Product, ProductAttribute } from '../types';
 import { isActiveProduct } from '../utils/productVisibility';
+import { validateProductForm } from '../utils/formValidation';
 import { CostCalculatorModal } from './CostCalculatorModal';
 import type { ImportedProductInput } from '../types';
 import { ImportProductsModal } from './ImportProductsModal';
@@ -157,6 +158,20 @@ export const InventoryView: React.FC = () => {
         }
         if (!editingProduct || !editingProduct.id) return;
 
+        const validationError = validateProductForm({
+            name: editingProduct.name,
+            category: editingProduct.category,
+            sku: editingProduct.sku,
+            costPrice: editingProduct.costPrice,
+            salePrice: editingProduct.salePrice,
+            stock: editingProduct.stock,
+            minStockAlert: editingProduct.minStockAlert,
+        });
+        if (validationError) {
+            alert(validationError);
+            return;
+        }
+
         const mergedAttributes: ProductAttribute[] = [
             ...Object.entries(editCategoryAttrs).map(([name, value]) => ({ name, value: String(value) })),
             ...editCustomAttrs,
@@ -166,6 +181,14 @@ export const InventoryView: React.FC = () => {
         try {
             const productId = editingProduct.id;
             const ownerId = user.id;
+            const duplicateSku = await db.products
+                .where('[ownerId+sku]')
+                .equals([ownerId, editingProduct.sku.trim()])
+                .first();
+            if (duplicateSku && duplicateSku.id !== productId) {
+                alert('Ya tienes un producto registrado con ese SKU.');
+                return;
+            }
 
             await db.transaction('rw', db.products, async () => {
                 const existing = await db.products.get(productId);
@@ -287,18 +310,51 @@ export const InventoryView: React.FC = () => {
 
         const ownerId = user.id;
         const nowIso = new Date().toISOString();
+        const preparedItems = items.map(item => ({
+            ...item,
+            category: item.category?.trim() || 'General',
+            sku: item.sku?.trim() ||
+                `PROD-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+            cost: item.cost ?? 0,
+            price: item.price,
+            stock: item.stock,
+        }));
+        const seenSkus = new Set<string>();
+
+        for (const item of preparedItems) {
+            const validationError = validateProductForm({
+                name: item.name,
+                category: item.category,
+                sku: item.sku,
+                costPrice: item.cost,
+                salePrice: item.price,
+                stock: item.stock,
+                minStockAlert: 2,
+            });
+            if (validationError) {
+                alert(`${item.name || 'Producto importado'}: ${validationError}`);
+                return;
+            }
+
+            const normalizedSku = item.sku.toLowerCase();
+            if (seenSkus.has(normalizedSku)) {
+                alert(`El archivo contiene SKU duplicado: ${item.sku}.`);
+                return;
+            }
+            seenSkus.add(normalizedSku);
+            const existing = await db.products
+                .where('[ownerId+sku]')
+                .equals([ownerId, item.sku])
+                .first();
+            if (existing) {
+                alert(`Ya tienes un producto registrado con el SKU ${item.sku}.`);
+                return;
+            }
+        }
 
         try {
             await db.transaction('rw', db.products, async () => {
-                for (const item of items) {
-                    const category = item.category || 'General';
-                    const prefix =
-                        category.substring(0, 3).toUpperCase() || 'PRD';
-
-                    const sku =
-                        item.sku?.trim() ||
-                        `${prefix}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
-
+                for (const item of preparedItems) {
                     await db.products.add({
                         ownerId,
                         syncId: crypto.randomUUID(),
@@ -306,12 +362,12 @@ export const InventoryView: React.FC = () => {
                         updatedAt: nowIso,
                         createdAt: nowIso,
                         name: item.name,
-                        category,
-                        costPrice: item.cost ?? 0,
-                        salePrice: item.price ?? 0,
-                        stock: item.stock ?? 0,
+                        category: item.category,
+                        costPrice: item.cost,
+                        salePrice: item.price,
+                        stock: item.stock,
                         minStockAlert: 2,
-                        sku,
+                        sku: item.sku,
                         imageUrl: item.imageUrl || undefined,
                         attributes: [],
                     });

@@ -103,10 +103,10 @@ export class InventoryDB extends Dexie {
 
 export const db = new InventoryDB();
 
-export async function seedInitialData() {
-  const categoriesCount = await db.categories.count();
+export async function seedInitialData(database: InventoryDB = db) {
+  const categoriesCount = await database.categories.count();
   if (categoriesCount === 0) {
-    await db.categories.bulkAdd([
+    await database.categories.bulkAdd([
       {
         name: 'Stickers',
         fields: [
@@ -164,9 +164,17 @@ export async function seedInitialData() {
     ]);
   }
 
-  const suppliesCount = await db.supplies.count();
+  await database.transaction('rw', database.categories, async () => {
+    const existingOtherCategory = (await database.categories.toArray())
+      .find(category => category.name.trim().toLowerCase() === 'otros');
+    if (!existingOtherCategory) {
+      await database.categories.add({ name: 'Otros', fields: [] });
+    }
+  });
+
+  const suppliesCount = await database.supplies.count();
   if (suppliesCount === 0) {
-    await db.supplies.bulkAdd([
+    await database.supplies.bulkAdd([
       { name: 'Papel Fotográfico Adhesivo A4', category: 'Papelería', unit: 'hoja A4', sheetFormat: 'A4', costPerUnit: 2.5, containerCost: 50, containerCapacity: 20, unitType: 'sheet_bundle' },
       { name: 'Lámina Holográfica Estrellas A4', category: 'Laminado', unit: 'hoja A4', sheetFormat: 'A4', costPerUnit: 3.5, containerCost: 35, containerCapacity: 10, unitType: 'sheet_bundle' },
       { name: 'Papel Opalina 240g A4', category: 'Papelería', unit: 'hoja A4', sheetFormat: 'A4', costPerUnit: 1.2, containerCost: 60, containerCapacity: 50, unitType: 'sheet_bundle' },
@@ -174,9 +182,9 @@ export async function seedInitialData() {
     ]);
   }
 
-  const machineryCount = await db.machinery.count();
+  const machineryCount = await database.machinery.count();
   if (machineryCount === 0) {
-    await db.machinery.bulkAdd([
+    await database.machinery.bulkAdd([
       { name: 'Impresora Fotográfica', purchasePrice: 1800, estimatedLifespanUses: 6000, depreciationPerUse: 0.30, type: 'printer' },
       { name: 'Plotter de Corte / Cameo', purchasePrice: 2200, estimatedLifespanUses: 4000, depreciationPerUse: 0.55, type: 'cutter' },
       { name: 'Máquina Prensa de Pines', purchasePrice: 650, estimatedLifespanUses: 3000, depreciationPerUse: 0.22, type: 'badge_press' }

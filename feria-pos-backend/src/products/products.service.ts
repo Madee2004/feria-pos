@@ -1,5 +1,6 @@
 
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
   ConflictException,
@@ -24,6 +25,9 @@ export class ProductsService {
     dto: CreateProductDto,
   ): Promise<Product> {
     const sku = dto.sku.trim();
+    if (!sku) {
+      throw new BadRequestException('El SKU es obligatorio.');
+    }
     const syncId = dto.syncId ?? null;
 
     const existingSync = syncId

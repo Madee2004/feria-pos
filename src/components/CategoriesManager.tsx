@@ -55,6 +55,20 @@ export const CategoriesManager: React.FC = () => {
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCatName.trim()) return;
+    if (newCatName.trim().length > 100) {
+      alert('El nombre de la categoría no puede superar 100 caracteres.');
+      return;
+    }
+
+    const duplicate = categories.some(
+      category =>
+        category.name.trim().toLocaleLowerCase() ===
+        newCatName.trim().toLocaleLowerCase(),
+    );
+    if (duplicate) {
+      alert('Ya existe una categoría con ese nombre.');
+      return;
+    }
 
     try {
       const newId = await db.categories.add({
@@ -89,6 +103,10 @@ export const CategoriesManager: React.FC = () => {
 
   const handleDeleteCategory = async () => {
     if (!currentCategory?.id) return;
+    if (currentCategory.name.trim().toLocaleLowerCase() === 'otros') {
+      alert('La categoría “Otros” es necesaria para productos genéricos.');
+      return;
+    }
     if (confirm(`¿Eliminar la categoría "${currentCategory.name}"?`)) {
       await db.categories.delete(currentCategory.id);
       setSelectedCatId(null);
@@ -254,6 +272,7 @@ export const CategoriesManager: React.FC = () => {
               type="text"
               placeholder="Nombre (ej: Prints, Stickers, Pines, Cuadernos)..."
               required
+              maxLength={100}
               value={newCatName}
               onChange={(e) => setNewCatName(e.target.value)}
               className="flex-1 border rounded-xl p-2 text-xs outline-none"
@@ -300,9 +319,15 @@ export const CategoriesManager: React.FC = () => {
             </select>
           </div>
 
-          <button onClick={handleDeleteCategory} className="text-xs text-red-500 hover:text-red-700 flex items-center gap-1 cursor-pointer">
-            <Trash2 size={14} /> Eliminar categoría
-          </button>
+          {currentCategory.name.trim().toLocaleLowerCase() === 'otros' ? (
+            <span className="text-xs opacity-70">
+              “Otros” se conserva para productos genéricos.
+            </span>
+          ) : (
+            <button type="button" onClick={handleDeleteCategory} className="text-xs text-red-500 hover:text-red-700 flex items-center gap-1 cursor-pointer">
+              <Trash2 size={14} /> Eliminar categoría
+            </button>
+          )}
         </div>
       )}
 

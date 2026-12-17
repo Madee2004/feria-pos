@@ -4,4 +4,5 @@ dist
 .env
 .env.*
 !.env.example
+feria-backend-k8s-v3.tar
 feria-pos-backend

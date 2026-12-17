@@ -6,6 +6,7 @@ import { CostCalculatorModal } from './CostCalculatorModal';
 import { Plus, Trash2, Check, Calculator, Upload, Image as ImageIcon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { compressProductImage } from '../services/productImages';
+import { validateProductForm } from '../utils/formValidation';
 
 interface Props {
   onSuccess?: () => void;
@@ -27,9 +28,11 @@ export const ProductForm: React.FC<Props> = ({
   const [costPrice, setCostPrice] = useState('2.5');
   const [salePrice, setSalePrice] = useState('15');
   const [stock, setStock] = useState('10');
-  const [minStockAlert] = useState('2');
+  const [minStockAlert, setMinStockAlert] = useState('2');
   const [sku, setSku] = useState('');
   const [imageUrl, setImageUrl] = useState<string>('');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
 
   const [categoryAttributes, setCategoryAttributes] = useState<Record<string, string>>({});
   const [customAttributes, setCustomAttributes] = useState<ProductAttribute[]>([]);
@@ -158,14 +161,25 @@ export const ProductForm: React.FC<Props> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError('');
+    setSuccess('');
 
     if (!user) {
-      alert('Debes iniciar sesión para registrar productos.');
+      setError('Debes iniciar sesión para registrar productos.');
       return;
     }
 
-    if (!name.trim() || !salePrice) {
-      alert('Nombre y precio de venta son requeridos.');
+    const formError = validateProductForm({
+      name,
+      category: selectedCategoryName,
+      sku,
+      costPrice,
+      salePrice,
+      stock,
+      minStockAlert,
+    });
+    if (formError) {
+      setError(formError);
       return;
     }
 
@@ -173,20 +187,6 @@ export const ProductForm: React.FC<Props> = ({
     const parsedSale = Number(salePrice);
     const parsedStock = Number(stock);
     const parsedMinStock = Number(minStockAlert);
-
-    if (
-      !Number.isFinite(parsedCost) ||
-      !Number.isFinite(parsedSale) ||
-      !Number.isInteger(parsedStock) ||
-      !Number.isInteger(parsedMinStock) ||
-      parsedCost < 0 ||
-      parsedSale <= 0 ||
-      parsedStock < 0 ||
-      parsedMinStock < 0
-    ) {
-      alert('Verifica los precios y las cantidades del producto.');
-      return;
-    }
 
     const allAttributes: ProductAttribute[] = [
       ...Object.entries(categoryAttributes).map(([key, value]) => ({
@@ -210,7 +210,7 @@ export const ProductForm: React.FC<Props> = ({
         .first();
 
       if (existingProduct) {
-        alert('Ya tienes un producto registrado con ese SKU.');
+        setError('Ya tienes un producto registrado con ese SKU.');
         return;
       }
 
@@ -231,7 +231,7 @@ export const ProductForm: React.FC<Props> = ({
         attributes: allAttributes,
       });
 
-      alert('Producto guardado en el inventario local.');
+      setSuccess('Producto guardado en el inventario local.');
 
       setName('');
       setSku('');
@@ -246,11 +246,11 @@ export const ProductForm: React.FC<Props> = ({
         error instanceof Error &&
         error.name === 'ConstraintError'
       ) {
-        alert('El SKU o identificador del producto ya existe.');
+        setError('El SKU o identificador del producto ya existe.');
         return;
       }
 
-      alert('No se pudo guardar el producto en IndexedDB.');
+      setError('No se pudo guardar el producto en IndexedDB.');
     }
   };
 
@@ -298,8 +298,12 @@ export const ProductForm: React.FC<Props> = ({
           <input
             type="text"
             required
+            maxLength={200}
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value);
+              setError('');
+            }}
             placeholder="Ej: Sticker Toast, Print A6, Pin Tamaki..."
             className="w-full border rounded-xl p-2.5 text-xs sm:text-sm outline-none transition"
             style={inputStyle}
@@ -368,9 +372,15 @@ export const ProductForm: React.FC<Props> = ({
           </label>
           <input
             type="number"
-            step="0.05"
+            step="0.01"
             value={costPrice}
-            onChange={(e) => setCostPrice(e.target.value)}
+            required
+            min="0"
+            max="9999999999.99"
+            onChange={(e) => {
+              setCostPrice(e.target.value);
+              setError('');
+            }}
             className="w-full border rounded-xl p-2.5 text-xs sm:text-sm outline-none font-bold"
             style={inputStyle}
           />
@@ -382,10 +392,15 @@ export const ProductForm: React.FC<Props> = ({
           </label>
           <input
             type="number"
-            step="0.5"
+            step="0.01"
             required
+            min="0.01"
+            max="9999999999.99"
             value={salePrice}
-            onChange={(e) => setSalePrice(e.target.value)}
+            onChange={(e) => {
+              setSalePrice(e.target.value);
+              setError('');
+            }}
             className="w-full border rounded-xl p-2.5 text-xs sm:text-sm outline-none font-bold"
             style={{ backgroundColor: 'var(--bg-main)', borderColor: 'var(--border-card)', color: 'var(--accent)' }}
           />
@@ -397,12 +412,37 @@ export const ProductForm: React.FC<Props> = ({
           </label>
           <input
             type="number"
+            required
+            min="0"
+            step="1"
             value={stock}
-            onChange={(e) => setStock(e.target.value)}
+            onChange={(e) => {
+              setStock(e.target.value);
+              setError('');
+            }}
             className="w-full border rounded-xl p-2.5 text-xs sm:text-sm outline-none"
             style={inputStyle}
           />
         </div>
+      </div>
+
+      <div>
+        <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
+          Avisar cuando el stock llegue a
+        </label>
+        <input
+          type="number"
+          required
+          min="0"
+          step="1"
+          value={minStockAlert}
+          onChange={(e) => {
+            setMinStockAlert(e.target.value);
+            setError('');
+          }}
+          className="w-full border rounded-xl p-2.5 text-xs sm:text-sm outline-none"
+          style={inputStyle}
+        />
       </div>
 
       {/* SKU */}
@@ -414,7 +454,11 @@ export const ProductForm: React.FC<Props> = ({
           <input
             type="text"
             value={sku}
-            onChange={(e) => setSku(e.target.value)}
+            maxLength={100}
+            onChange={(e) => {
+              setSku(e.target.value);
+              setError('');
+            }}
             placeholder="STK-01, PRNT-01..."
             className="w-full border rounded-xl p-2.5 text-xs sm:text-sm outline-none font-mono"
             style={inputStyle}
@@ -518,6 +562,17 @@ export const ProductForm: React.FC<Props> = ({
         <Check size={18} />
         {user ? 'Guardar Producto' : 'Inicia sesión para guardar'}
       </button>
+
+      {error && (
+        <p role="alert" className="text-sm text-red-600">
+          {error}
+        </p>
+      )}
+      {success && (
+        <p role="status" className="text-sm text-green-700">
+          {success}
+        </p>
+      )}
 
       {isCalculatorOpen && (
         <CostCalculatorModal

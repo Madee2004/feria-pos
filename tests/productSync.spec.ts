@@ -4,6 +4,7 @@ import { InventoryDB, db } from '../src/db';
 import type { Product } from '../src/types';
 import { isActiveProduct } from '../src/utils/productVisibility';
 import {
+  startAutomaticProductSync,
   resolveProductSyncConflict,
   syncPendingProducts,
   type ServerProduct,
@@ -261,6 +262,181 @@ describe('Dexie product migrations', () => {
 });
 
 describe('product synchronization and deletion tombstones', () => {
+  it('automatically syncs active-account product writes and ignores another account', async () => {
+    const ownerId = nextOwnerId();
+    const otherOwnerId = nextOwnerId();
+    activeOwnerId = ownerId;
+    const network = { onLine: true };
+    const browserWindow = new EventTarget();
+    const browserDocument = Object.assign(new EventTarget(), {
+      visibilityState: 'visible',
+    });
+    vi.stubGlobal('navigator', network);
+    vi.stubGlobal('window', browserWindow);
+    vi.stubGlobal('document', browserDocument);
+    const remote: ServerProduct[] = [];
+    const fetchMock = installProductApi(remote);
+    const statuses: string[] = [];
+    const controller = startAutomaticProductSync(
+      ownerId,
+      'token',
+      status => statuses.push(status.state),
+    );
+    const waitForSyncCycle = async (startingAt: number) => {
+      await vi.waitFor(() => {
+        const cycleStatuses = statuses.slice(startingAt);
+        expect(cycleStatuses).toContain('syncing');
+        expect(cycleStatuses.at(-1)).toBe('synced');
+      }, { timeout: 4000 });
+    };
+
+    try {
+      await waitForSyncCycle(0);
+      expect(
+        fetchMock.mock.calls.filter(
+          ([input]) => String(input).endsWith('/products/sync'),
+        ),
+      ).toHaveLength(2);
+
+      const createCycleStart = statuses.length;
+      await db.products.add(localProduct(ownerId));
+      await db.products.add(localProduct(ownerId, {
+        sku: `SECOND-${ownerId}`,
+      }));
+
+      await waitForSyncCycle(createCycleStart);
+      expect(remote).toHaveLength(2);
+      expect(
+        fetchMock.mock.calls.filter(
+          ([input]) =>
+            String(input).endsWith('/products') &&
+            !String(input).endsWith('/products/sync'),
+        ),
+      ).toHaveLength(2);
+
+      expect(
+        fetchMock.mock.calls.filter(
+          ([input]) => String(input).endsWith('/products/sync'),
+        ),
+      ).toHaveLength(4);
+
+      const locallyEdited = await db.products
+        .where('[ownerId+sku]')
+        .equals([ownerId, `SKU-${ownerId}`])
+        .first();
+      expect(locallyEdited?.id).toBeDefined();
+      const editCycleStart = statuses.length;
+      await db.products.update(locallyEdited!.id!, {
+        name: 'Edited automatically',
+        updatedAt: new Date().toISOString(),
+        syncStatus: 'pending',
+      });
+      await waitForSyncCycle(editCycleStart);
+      expect(
+        remote.find(product => product.sku === `SKU-${ownerId}`)?.name,
+      ).toBe('Edited automatically');
+      expect(
+        (await db.products.get(locallyEdited!.id!))?.syncStatus,
+      ).toBe('synced');
+
+      const locallyDeleted = await db.products
+        .where('[ownerId+sku]')
+        .equals([ownerId, `SECOND-${ownerId}`])
+        .first();
+      expect(locallyDeleted?.id).toBeDefined();
+      const deletedAt = new Date().toISOString();
+      const deleteCycleStart = statuses.length;
+      await db.products.update(locallyDeleted!.id!, {
+        deletedAt,
+        updatedAt: deletedAt,
+        syncStatus: 'pending',
+      });
+      await waitForSyncCycle(deleteCycleStart);
+      expect(
+        remote.find(product => product.sku === `SECOND-${ownerId}`)
+          ?.deletedAt,
+      ).toBeTruthy();
+      expect(
+        (await db.products.get(locallyDeleted!.id!))?.syncStatus,
+      ).toBe('synced');
+
+      await new Promise(resolve => setTimeout(resolve, 850));
+      const requestCount = fetchMock.mock.calls.length;
+      await db.products.add(localProduct(otherOwnerId));
+      await new Promise(resolve => setTimeout(resolve, 850));
+
+      expect(fetchMock).toHaveBeenCalledTimes(requestCount);
+      expect(statuses).toContain('syncing');
+      expect(statuses).toContain('synced');
+
+      network.onLine = false;
+      controller.syncNow();
+      await vi.waitFor(() => expect(statuses).toContain('offline'));
+      expect(fetchMock).toHaveBeenCalledTimes(requestCount);
+
+      const remotelyCreated = localProduct(ownerId, {
+        sku: `REMOTE-${ownerId}`,
+        syncStatus: 'synced',
+      });
+      remote.push({
+        ...remotelyCreated,
+        id: 1000,
+        userId: ownerId,
+        createdAt: remotelyCreated.createdAt,
+        updatedAt: '2026-01-03T00:00:00.000Z',
+        deletedAt: null,
+        costPrice: String(remotelyCreated.costPrice),
+        salePrice: String(remotelyCreated.salePrice),
+        imageUrl: null,
+      } as ServerProduct);
+
+      network.onLine = true;
+      const onlineCycleStart = statuses.length;
+      browserWindow.dispatchEvent(new Event('online'));
+      await waitForSyncCycle(onlineCycleStart);
+      await vi.waitFor(async () => {
+        expect(
+          await db.products
+            .where('ownerId')
+            .equals(ownerId)
+            .filter(product => product.sku === remotelyCreated.sku)
+            .count(),
+        ).toBe(1);
+      }, { timeout: 4000 });
+
+      const returnedProduct = localProduct(ownerId, {
+        sku: `FOCUS-${ownerId}`,
+        syncStatus: 'synced',
+      });
+      remote.push({
+        ...returnedProduct,
+        id: 1001,
+        userId: ownerId,
+        createdAt: returnedProduct.createdAt,
+        updatedAt: '2026-01-03T00:00:00.001Z',
+        deletedAt: null,
+        costPrice: String(returnedProduct.costPrice),
+        salePrice: String(returnedProduct.salePrice),
+        imageUrl: null,
+      } as ServerProduct);
+
+      const focusCycleStart = statuses.length;
+      browserWindow.dispatchEvent(new Event('focus'));
+      await waitForSyncCycle(focusCycleStart);
+      await vi.waitFor(async () => {
+        expect(
+          await db.products
+            .where('ownerId')
+            .equals(ownerId)
+            .filter(product => product.sku === returnedProduct.sku)
+            .count(),
+        ).toBe(1);
+      }, { timeout: 4000 });
+    } finally {
+      controller.stop();
+    }
+  });
+
   it('creates, edits, and logically deletes a product without physically removing its local record', async () => {
     const ownerId = nextOwnerId();
     activeOwnerId = ownerId;

@@ -56,7 +56,203 @@ class ProductApiError extends Error {
   }
 }
 
-const running = new Set<number>();
+const running = new Map<number, Promise<SyncResult>>();
+
+export type AutomaticSyncState =
+  | 'offline'
+  | 'syncing'
+  | 'synced'
+  | 'error';
+
+export interface AutomaticSyncStatus {
+  state: AutomaticSyncState;
+  hasPendingChanges: boolean;
+}
+
+export interface AutomaticProductSyncController {
+  syncNow: () => void;
+  stop: () => void;
+}
+
+export function startAutomaticProductSync(
+  ownerId: number,
+  accessToken: string,
+  onStatus: (status: AutomaticSyncStatus) => void,
+): AutomaticProductSyncController {
+  let stopped = false;
+  let syncing = false;
+  let queued = false;
+  let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryCount = 0;
+
+  const publish = (
+    state: AutomaticSyncState,
+    hasPendingChanges: boolean,
+  ) => {
+    if (!stopped) onStatus({ state, hasPendingChanges });
+  };
+
+  const schedule = (delay = 700) => {
+    if (stopped) return;
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      debounceTimer = undefined;
+      void run();
+    }, delay);
+  };
+
+  const scheduleImmediate = () => {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+      retryCount = 0;
+    }
+    schedule(0);
+  };
+
+  const run = async () => {
+    if (stopped) return;
+    if (syncing) {
+      queued = true;
+      return;
+    }
+
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.onLine === false
+    ) {
+      publish('offline', true);
+      return;
+    }
+
+    syncing = true;
+    publish('syncing', true);
+
+    try {
+      const result = await syncPendingProducts(ownerId, accessToken);
+      if (stopped) return;
+      if (result.failed > 0) {
+        publish('error', true);
+        if (retryCount < 3) {
+          retryCount += 1;
+          retryTimer = setTimeout(() => {
+            retryTimer = undefined;
+            schedule(0);
+          }, [1000, 3000, 8000][retryCount - 1]);
+        }
+      } else if (result.conflicts.length > 0) {
+        retryCount = 0;
+        publish('error', true);
+      } else {
+        retryCount = 0;
+        const remaining = await db.products
+          .where('ownerId')
+          .equals(ownerId)
+          .filter(product => product.syncStatus === 'pending')
+          .count();
+        publish('synced', remaining > 0);
+      }
+    } catch {
+      if (stopped) return;
+      publish('error', true);
+      if (retryCount < 3) {
+        retryCount += 1;
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          schedule(0);
+        }, [1000, 3000, 8000][retryCount - 1]);
+      }
+    } finally {
+      syncing = false;
+      if (queued && !stopped) {
+        queued = false;
+        schedule(0);
+      }
+    }
+  };
+
+  const onCreating = (
+    _primaryKey: unknown,
+    product: Product,
+  ) => {
+    if (product.ownerId === ownerId && product.syncStatus === 'pending') {
+      schedule();
+    }
+  };
+
+  const onUpdating = (
+    modifications: Record<string, unknown>,
+    _primaryKey: unknown,
+    product: Product,
+  ) => {
+    const changedProductFields = [
+      'sku',
+      'name',
+      'category',
+      'costPrice',
+      'salePrice',
+      'stock',
+      'minStockAlert',
+      'attributes',
+      'productionOrigin',
+      'imageUrl',
+      'deletedAt',
+    ];
+    const productChanged = changedProductFields.some(field =>
+      Object.prototype.hasOwnProperty.call(modifications, field),
+    );
+    const remainsPending = modifications.syncStatus === undefined
+      ? product.syncStatus === 'pending'
+      : modifications.syncStatus === 'pending';
+    if (
+      product.ownerId === ownerId &&
+      remainsPending &&
+      (modifications.syncStatus === 'pending' ||
+        productChanged)
+    ) {
+      schedule();
+    }
+  };
+
+  const creatingHook = db.products.hook('creating');
+  const updatingHook = db.products.hook('updating');
+  creatingHook.subscribe(onCreating);
+  updatingHook.subscribe(onUpdating);
+
+  const onOnline = scheduleImmediate;
+  const onFocus = scheduleImmediate;
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'visible') scheduleImmediate();
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', onOnline);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+
+  schedule(0);
+
+  return {
+    syncNow: scheduleImmediate,
+    stop: () => {
+      stopped = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      if (retryTimer) clearTimeout(retryTimer);
+      creatingHook.unsubscribe(onCreating);
+      updatingHook.unsubscribe(onUpdating);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', onOnline);
+        window.removeEventListener('focus', onFocus);
+        document.removeEventListener(
+          'visibilitychange',
+          onVisibilityChange,
+        );
+      }
+    },
+  };
+}
 
 function money(value: number): number {
   const n = Number(value);
@@ -451,20 +647,31 @@ export async function resolveProductSyncConflict(
   });
 }
 
-export async function syncPendingProducts(
+export function syncPendingProducts(
   ownerId: number,
   accessToken: string,
 ): Promise<SyncResult> {
   if (!Number.isSafeInteger(ownerId) || !accessToken) {
-    throw new Error('Sesión inválida.');
+    return Promise.reject(new Error('Sesión inválida.'));
   }
 
-  if (running.has(ownerId)) {
-    throw new Error('Ya existe una sincronización en curso.');
-  }
+  const active = running.get(ownerId);
+  if (active) return active;
 
-  running.add(ownerId);
+  const operation = syncProductsForOwner(ownerId, accessToken);
+  const trackedOperation = operation.finally(() => {
+    if (running.get(ownerId) === trackedOperation) {
+      running.delete(ownerId);
+    }
+  });
+  running.set(ownerId, trackedOperation);
+  return trackedOperation;
+}
 
+async function syncProductsForOwner(
+  ownerId: number,
+  accessToken: string,
+): Promise<SyncResult> {
   const result: SyncResult = {
     uploaded: 0,
     failed: 0,
@@ -474,14 +681,13 @@ export async function syncPendingProducts(
     conflicts: [],
   };
 
-  try {
-    const initialRemote = await api<ServerProduct[]>(
-      '/products/sync',
-      accessToken,
-    );
-    if (!Array.isArray(initialRemote)) {
-      throw new Error('El servidor no devolvió una lista.');
-    }
+  const initialRemote = await api<ServerProduct[]>(
+    '/products/sync',
+    accessToken,
+  );
+  if (!Array.isArray(initialRemote)) {
+    throw new Error('El servidor no devolvió una lista.');
+  }
     const conflicted = await mergeRemoteProducts(
       initialRemote,
       ownerId,
@@ -651,17 +857,14 @@ export async function syncPendingProducts(
       }
     }
 
-    const latestRemote = await api<ServerProduct[]>(
-      '/products/sync',
-      accessToken,
-    );
-    if (!Array.isArray(latestRemote)) {
-      throw new Error('El servidor no devolvió una lista.');
-    }
-    await mergeRemoteProducts(latestRemote, ownerId, result);
-
-    return result;
-  } finally {
-    running.delete(ownerId);
+  const latestRemote = await api<ServerProduct[]>(
+    '/products/sync',
+    accessToken,
+  );
+  if (!Array.isArray(latestRemote)) {
+    throw new Error('El servidor no devolvió una lista.');
   }
+  await mergeRemoteProducts(latestRemote, ownerId, result);
+
+  return result;
 }

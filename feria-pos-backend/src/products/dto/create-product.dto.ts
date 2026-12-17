@@ -10,6 +10,7 @@ import {
   IsUUID,
   Max,
   MaxLength,
+  Matches,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -20,6 +21,9 @@ export class ProductAttributeDto {
   @ApiProperty({ example: 'Tamaño' })
   @IsString()
   @IsNotEmpty()
+  @Matches(/\S/, {
+    message: 'El nombre del atributo es obligatorio.',
+  })
   @MaxLength(100)
   name!: string;
 
@@ -33,18 +37,21 @@ export class CreateProductDto {
   @ApiProperty({ example: 'PIN-044-001' })
   @IsString()
   @IsNotEmpty()
+  @Matches(/\S/, { message: 'El SKU es obligatorio.' })
   @MaxLength(100)
   sku!: string;
 
   @ApiProperty({ example: 'Pin de personaje' })
   @IsString()
   @IsNotEmpty()
+  @Matches(/\S/, { message: 'El nombre del producto es obligatorio.' })
   @MaxLength(200)
   name!: string;
 
   @ApiProperty({ example: 'Pines' })
   @IsString()
   @IsNotEmpty()
+  @Matches(/\S/, { message: 'La categoría es obligatoria.' })
   @MaxLength(100)
   category!: string;
 
