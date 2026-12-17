@@ -10,6 +10,8 @@ interface TurnstileResponse {
   success: boolean;
   'error-codes'?: string[];
   hostname?: string;
+  action?: string;
+  challenge_ts?: string;
 }
 
 @Injectable()
@@ -31,7 +33,10 @@ export class TurnstileService {
     );
   }
 
-  async verify(token: string): Promise<void> {
+  async verify(
+    token: string,
+    expectedAction: 'register' | 'login',
+  ): Promise<void> {
     if (!token || token.length > 2048) {
       throw new BadRequestException('Completa la verificación CAPTCHA.');
     }
@@ -82,12 +87,30 @@ export class TurnstileService {
       );
     }
 
+    const challengeTime = Date.parse(result.challenge_ts ?? '');
+    const now = Date.now();
+    if (
+      !Number.isFinite(challengeTime) ||
+      challengeTime > now + 30_000 ||
+      now - challengeTime > 5 * 60_000
+    ) {
+      throw new BadRequestException(
+        'CAPTCHA vencido. Regenera la verificación e inténtalo nuevamente.',
+      );
+    }
+
     if (
       this.expectedHostname &&
       result.hostname !== this.expectedHostname
     ) {
       throw new BadRequestException(
         'El CAPTCHA no corresponde a esta aplicación.',
+      );
+    }
+
+    if (result.action !== expectedAction) {
+      throw new BadRequestException(
+        'La verificación CAPTCHA no corresponde a esta acción.',
       );
     }
   }

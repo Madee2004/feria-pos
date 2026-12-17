@@ -4,6 +4,7 @@ import { FileUp } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import type { Product, ProductAttribute } from '../types';
+import { isActiveProduct } from '../utils/productVisibility';
 import { CostCalculatorModal } from './CostCalculatorModal';
 import type { ImportedProductInput } from '../types';
 import { ImportProductsModal } from './ImportProductsModal';
@@ -51,7 +52,7 @@ export const InventoryView: React.FC = () => {
                 : db.products
                     .where('ownerId')
                     .equals(ownerId)
-                    .filter(product => !product.deletedAt)
+                    .filter(isActiveProduct)
                     .toArray(),
         [ownerId]
     ) ?? [];

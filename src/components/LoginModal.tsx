@@ -15,6 +15,7 @@ import {
   verifyEmail,
   forgotPassword,
   resetPassword,
+  AuthApiError,
 } from '../services/api';
 import type { AuthUser } from '../services/api';
 
@@ -43,6 +44,7 @@ export const LoginModal: React.FC<Props> = ({
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [captchaToken, setCaptchaToken] = useState('');
+  const [loginFailures, setLoginFailures] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -129,7 +131,15 @@ export const LoginModal: React.FC<Props> = ({
     try {
       switch (view) {
         case 'login': {
-          const result = await loginUser(cleanEmail, password);
+          if (!captchaToken) {
+            throw new Error('Completa la verificación CAPTCHA.');
+          }
+
+          const result = await loginUser(
+            cleanEmail,
+            password,
+            captchaToken,
+          );
 
           if (
             !result.accessToken ||
@@ -140,6 +150,7 @@ export const LoginModal: React.FC<Props> = ({
           }
 
           onLoginSuccess(result.user, result.accessToken);
+          setLoginFailures(0);
           setPassword('');
           onClose();
           break;
@@ -219,13 +230,28 @@ export const LoginModal: React.FC<Props> = ({
         }
       }
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Ocurrió un error inesperado.',
-      );
+      if (
+        view === 'login' &&
+        err instanceof AuthApiError &&
+        err.status === 401
+      ) {
+        const failures = Math.min(loginFailures + 1, 3);
+        const remaining = Math.max(0, 3 - failures);
+        setLoginFailures(failures);
+        setError(
+          failures >= 3
+            ? 'No se pudo iniciar sesión. Si la cuenta existe, puede estar bloqueada durante 15 minutos. Verifica los datos y vuelve a intentar después.'
+            : `No se pudo iniciar sesión. Si la cuenta existe, te quedan hasta ${remaining} intentos en este formulario antes del bloqueo de 15 minutos. El servidor también considera los intentos anteriores.`,
+        );
+      } else {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Ocurrió un error inesperado.',
+        );
+      }
 
-      if (view === 'register') {
+      if (view === 'register' || view === 'login') {
         setCaptchaToken('');
         turnstileRef.current?.reset();
       }
@@ -533,18 +559,25 @@ export const LoginModal: React.FC<Props> = ({
               </div>
             )}
 
-          {view === 'register' && (
-            <div className="flex justify-center">
+          {(view === 'login' || view === 'register') && (
+            <div className="flex flex-col items-center gap-2">
               {SITE_KEY ? (
                 <Turnstile
+                  key={view}
                   ref={turnstileRef}
                   siteKey={SITE_KEY}
                   options={{
                     theme: 'auto',
                     size: 'flexible',
+                    action: view,
                   }}
                   onSuccess={setCaptchaToken}
-                  onExpire={() => setCaptchaToken('')}
+                  onExpire={() => {
+                    setCaptchaToken('');
+                    setError(
+                      'La verificación CAPTCHA venció. Regénérala para continuar.',
+                    );
+                  }}
                   onError={() => {
                     setCaptchaToken('');
                     setError('No se pudo completar el CAPTCHA.');
@@ -555,7 +588,35 @@ export const LoginModal: React.FC<Props> = ({
                   Falta configurar VITE_TURNSTILE_SITE_KEY.
                 </p>
               )}
+              {SITE_KEY && (
+                <button
+                  type="button"
+                  aria-label="Regenerar verificación CAPTCHA"
+                  onClick={() => {
+                    setCaptchaToken('');
+                    setError('');
+                    turnstileRef.current?.reset();
+                  }}
+                  disabled={loading}
+                  className="ml-2 inline-flex items-center gap-1 text-[10px] font-bold disabled:opacity-50"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  <RefreshCw size={12} />
+                  Regenerar
+                </button>
+              )}
             </div>
+          )}
+
+          {view === 'login' && (
+            <p
+              className="text-[10px]"
+              role="note"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              El servidor bloquea temporalmente tras 3 fallos consecutivos.
+              Este aviso no confirma si el correo está registrado.
+            </p>
           )}
 
           {error && (
@@ -582,7 +643,8 @@ export const LoginModal: React.FC<Props> = ({
             type="submit"
             disabled={
               loading ||
-              (view === 'register' && !captchaToken)
+              ((view === 'register' || view === 'login') &&
+                !captchaToken)
             }
             className="w-full py-3 text-white font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             style={{ backgroundColor: 'var(--accent)' }}

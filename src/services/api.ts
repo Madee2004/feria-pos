@@ -68,6 +68,19 @@ export interface RegisterResponse {
   email: string;
 }
 
+export class AuthApiError extends Error {
+  readonly status: number;
+
+  constructor(
+    status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'AuthApiError';
+    this.status = status;
+  }
+}
+
 async function authRequest<T>(
   endpoint: string,
   body: Record<string, string>,
@@ -98,7 +111,8 @@ async function authRequest<T>(
 
     const message = errorData?.message;
 
-    throw new Error(
+    throw new AuthApiError(
+      response.status,
       Array.isArray(message)
         ? message.join(', ')
         : message || `Error HTTP ${response.status}`,
@@ -111,10 +125,12 @@ async function authRequest<T>(
 export function loginUser(
   identifier: string,
   password: string,
+  turnstileToken: string,
 ): Promise<LoginResponse> {
   return authRequest<LoginResponse>('login', {
     identifier: identifier.trim(),
     password,
+    turnstileToken,
   });
 }
 

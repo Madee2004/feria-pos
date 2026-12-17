@@ -2,6 +2,7 @@ import Dexie from 'dexie';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InventoryDB, db } from '../src/db';
 import type { Product } from '../src/types';
+import { isActiveProduct } from '../src/utils/productVisibility';
 import {
   resolveProductSyncConflict,
   syncPendingProducts,
@@ -25,7 +26,16 @@ function response(
   });
 }
 
-function installProductApi(remote: ServerProduct[]) {
+type ProductWriteMethod = 'POST' | 'PATCH' | 'DELETE';
+type AfterProductWrite = (
+  method: ProductWriteMethod,
+  product: ServerProduct,
+) => Promise<void>;
+
+function installProductApi(
+  remote: ServerProduct[],
+  afterWrite?: AfterProductWrite,
+) {
   let nextId = 100;
   let timestamp = Math.max(
     Date.parse('2026-01-01T00:00:00.000Z'),
@@ -46,6 +56,13 @@ function installProductApi(remote: ServerProduct[]) {
       if (url.pathname === '/products' && method === 'POST') {
         const payload = JSON.parse(String(init?.body)) as
           Record<string, unknown> & { syncId: string };
+        const existing = remote.find(
+          product =>
+            product.userId === activeOwnerId &&
+            product.syncId === payload.syncId,
+        );
+        if (existing) return response(existing);
+
         const now = nextTimestamp();
         const product = {
           ...payload,
@@ -57,6 +74,7 @@ function installProductApi(remote: ServerProduct[]) {
         } as unknown as ServerProduct;
         product.userId = Number(url.searchParams.get('ownerId')) || ownerIdFromToken(init);
         remote.push(product);
+        await afterWrite?.('POST', product);
         return response(product);
       }
 
@@ -81,6 +99,7 @@ function installProductApi(remote: ServerProduct[]) {
           Object.assign(product, payload);
           delete (product as unknown as Record<string, unknown>).expectedUpdatedAt;
           product.updatedAt = nextTimestamp();
+          await afterWrite?.('PATCH', product);
           return response(product);
         }
 
@@ -99,6 +118,7 @@ function installProductApi(remote: ServerProduct[]) {
           }
           product.deletedAt = nextTimestamp();
           product.updatedAt = product.deletedAt;
+          await afterWrite?.('DELETE', product);
           return response({ message: 'Deleted', product });
         }
       }
@@ -109,6 +129,14 @@ function installProductApi(remote: ServerProduct[]) {
 
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
+}
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>(res => {
+    resolve = res;
+  });
+  return { promise, resolve };
 }
 
 function ownerIdFromToken(_init?: RequestInit): number {
@@ -145,10 +173,11 @@ afterEach(() => {
 });
 
 describe('Dexie product migrations', () => {
-  it('preserves product data and primary keys when upgrading v10 to the current version', async () => {
-    const databaseName = `FeriaInventario-v10-${crypto.randomUUID()}`;
+  async function verifyUpgradeFrom(version: 10 | 11) {
+    const databaseName =
+      `FeriaInventario-v${version}-${crypto.randomUUID()}`;
     const legacy = new Dexie(databaseName);
-    legacy.version(10).stores({
+    legacy.version(version).stores({
       products:
         '++id, &syncId, serverId, syncStatus, ownerId, &[ownerId+sku], name, category, stock',
       sales: '++id, timestamp, paymentMethod, syncedWithBackend',
@@ -176,13 +205,34 @@ describe('Dexie product migrations', () => {
       createdAt: '2025-01-01T00:00:00.000Z',
       updatedAt: '2025-02-01T00:00:00.000Z',
     });
+    await legacy.table('products').add({
+      id: 72,
+      ownerId: 82,
+      syncId: crypto.randomUUID(),
+      syncStatus: 'synced',
+      serverId: 20,
+      sku: 'KEEP-72',
+      name: 'Producto eliminado',
+      category: 'Pines',
+      costPrice: 3,
+      salePrice: 7,
+      stock: 0,
+      minStockAlert: 1,
+      attributes: [],
+      createdAt: '2025-01-01T00:00:00.000Z',
+      updatedAt: '2025-03-01T00:00:00.000Z',
+      deletedAt: '2025-03-01T00:00:00.000Z',
+    });
     legacy.close();
 
     const upgraded = new InventoryDB(databaseName);
     await upgraded.open();
+    const products = await upgraded.products.toArray();
     const product = await upgraded.products.get(71);
+    const tombstone = await upgraded.products.get(72);
 
     expect(upgraded.verno).toBe(12);
+    expect(products).toHaveLength(2);
     expect(product).toMatchObject({
       id: 71,
       ownerId: 82,
@@ -191,8 +241,22 @@ describe('Dexie product migrations', () => {
       name: 'Producto existente',
       stock: 4,
     });
+    expect(tombstone).toMatchObject({
+      id: 72,
+      serverId: 20,
+      sku: 'KEEP-72',
+      deletedAt: '2025-03-01T00:00:00.000Z',
+    });
 
     await upgraded.delete();
+  }
+
+  it('preserves products, identifiers, and tombstones when upgrading v10 to v12', async () => {
+    await verifyUpgradeFrom(10);
+  });
+
+  it('preserves products, identifiers, and tombstones when upgrading v11 to v12', async () => {
+    await verifyUpgradeFrom(11);
   });
 });
 
@@ -313,6 +377,275 @@ describe('product synchronization and deletion tombstones', () => {
       syncStatus: 'synced',
     });
   });
+
+    it('keeps a local deletion pending when its POST response arrives late', async () => {
+      const ownerId = nextOwnerId();
+      activeOwnerId = ownerId;
+      const remote: ServerProduct[] = [];
+      const requestEntered = deferred();
+      const releaseResponse = deferred();
+      installProductApi(remote, async method => {
+        if (method === 'POST') {
+          requestEntered.resolve();
+          await releaseResponse.promise;
+        }
+      });
+      const localId = await db.products.add(localProduct(ownerId));
+      const sync = syncPendingProducts(ownerId, 'token');
+
+      await requestEntered.promise;
+      const deletedAt = new Date().toISOString();
+      await db.products.update(localId, {
+        deletedAt,
+        updatedAt: deletedAt,
+        syncStatus: 'pending',
+      });
+      releaseResponse.resolve();
+      await sync;
+
+      let local = await db.products.get(localId);
+      expect(remote).toHaveLength(1);
+      expect(remote[0].deletedAt).toBeNull();
+      expect(local).toMatchObject({
+        serverId: remote[0].id,
+        syncId: remote[0].syncId,
+        serverUpdatedAt: remote[0].updatedAt,
+        deletedAt,
+        syncStatus: 'pending',
+      });
+
+      await syncPendingProducts(ownerId, 'token');
+      local = await db.products.get(localId);
+      expect(remote).toHaveLength(1);
+      expect(remote[0].deletedAt).toBeTruthy();
+      expect(local?.deletedAt).toBe(remote[0].deletedAt);
+      expect(local?.syncStatus).toBe('synced');
+    });
+
+    it('keeps a local deletion pending when a stale PATCH response arrives', async () => {
+      const ownerId = nextOwnerId();
+      activeOwnerId = ownerId;
+      const remoteLocal = localProduct(ownerId, {
+        syncStatus: 'synced',
+        serverId: 220,
+        serverUpdatedAt: '2026-01-01T00:00:00.000Z',
+      });
+      const remote: ServerProduct[] = [{
+        ...remoteLocal,
+        id: 220,
+        userId: ownerId,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        deletedAt: null,
+        costPrice: '1',
+        salePrice: '2',
+        imageUrl: null,
+      } as ServerProduct];
+      const requestEntered = deferred();
+      const releaseResponse = deferred();
+      installProductApi(remote, async method => {
+        if (method === 'PATCH') {
+          requestEntered.resolve();
+          await releaseResponse.promise;
+        }
+      });
+      const localId = await db.products.add(
+        localProduct(ownerId, {
+          syncStatus: 'pending',
+          serverId: 220,
+          syncId: remoteLocal.syncId,
+          serverUpdatedAt: remote[0].updatedAt,
+          name: 'Edited locally',
+        }),
+      );
+      const sync = syncPendingProducts(ownerId, 'token');
+
+      await requestEntered.promise;
+      const deletedAt = new Date().toISOString();
+      await db.products.update(localId, {
+        deletedAt,
+        updatedAt: deletedAt,
+        syncStatus: 'pending',
+        name: 'Edited again while PATCH was pending',
+      });
+      releaseResponse.resolve();
+      await sync;
+
+      let local = await db.products.get(localId);
+      expect(remote[0].deletedAt).toBeNull();
+      expect(remote[0].name).toBe('Edited locally');
+      expect(local).toMatchObject({
+        serverId: 220,
+        serverUpdatedAt: remote[0].updatedAt,
+        deletedAt,
+        name: 'Edited again while PATCH was pending',
+        syncStatus: 'pending',
+      });
+
+      await syncPendingProducts(ownerId, 'token');
+      local = await db.products.get(localId);
+      expect(remote[0].deletedAt).toBeTruthy();
+      expect(local?.deletedAt).toBe(remote[0].deletedAt);
+      expect(local?.syncStatus).toBe('synced');
+    });
+
+    it('recovers a committed POST with a lost response without creating duplicates', async () => {
+      const ownerId = nextOwnerId();
+      activeOwnerId = ownerId;
+      const remote: ServerProduct[] = [];
+      let loseResponse = true;
+      const fetchMock = installProductApi(remote, async method => {
+        if (method === 'POST' && loseResponse) {
+          loseResponse = false;
+          throw new Error('network response lost');
+        }
+      });
+      const localId = await db.products.add(localProduct(ownerId));
+
+      await syncPendingProducts(ownerId, 'token');
+      await syncPendingProducts(ownerId, 'token');
+
+      expect(remote).toHaveLength(1);
+      expect(
+        fetchMock.mock.calls.filter(
+          ([input, init]) =>
+            String(input).endsWith('/products') &&
+            init?.method === 'POST',
+        ),
+      ).toHaveLength(1);
+      expect(await db.products.get(localId)).toMatchObject({
+        serverId: remote[0].id,
+        syncId: remote[0].syncId,
+        syncStatus: 'synced',
+      });
+    });
+
+    it('reconciles a successful PATCH whose response was lost', async () => {
+      const ownerId = nextOwnerId();
+      activeOwnerId = ownerId;
+      const local = localProduct(ownerId, {
+        syncStatus: 'pending',
+        serverId: 221,
+        serverUpdatedAt: '2026-01-01T00:00:00.000Z',
+        name: 'Updated before sync',
+      });
+      const remoteProduct = {
+        ...local,
+        id: 221,
+        userId: ownerId,
+        name: 'Before edit',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        deletedAt: null,
+        costPrice: '1',
+        salePrice: '2',
+        imageUrl: null,
+      } as ServerProduct;
+      const remote = [remoteProduct];
+      let loseResponse = true;
+      const fetchMock = installProductApi(remote, async method => {
+        if (method === 'PATCH' && loseResponse) {
+          loseResponse = false;
+          throw new Error('network response lost');
+        }
+      });
+      const localId = await db.products.add(local);
+
+      await syncPendingProducts(ownerId, 'token');
+      const product = await db.products.get(localId);
+      await syncPendingProducts(ownerId, 'token');
+
+      expect(remote).toHaveLength(1);
+      expect(
+        fetchMock.mock.calls.filter(
+          ([input, init]) =>
+            String(input).endsWith('/221') &&
+            init?.method === 'PATCH',
+        ),
+      ).toHaveLength(1);
+      expect(product).toMatchObject({
+        name: 'Updated before sync',
+        serverUpdatedAt: remote[0].updatedAt,
+        syncStatus: 'synced',
+      });
+    });
+
+    it('preserves pending products when the sync request loses network connectivity', async () => {
+      const ownerId = nextOwnerId();
+      const localId = await db.products.add(localProduct(ownerId));
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockRejectedValue(new Error('offline')),
+      );
+
+      await expect(
+        syncPendingProducts(ownerId, 'token'),
+      ).rejects.toThrow('offline');
+      const local = await db.products.get(localId);
+      expect(local).toMatchObject({
+        ownerId,
+        syncStatus: 'pending',
+      });
+      expect(local?.serverId).toBeUndefined();
+    });
+
+    it('does not expose tombstones to active inventory, POS, or report product queries', async () => {
+      const ownerId = nextOwnerId();
+      const activeId = await db.products.add(localProduct(ownerId));
+      const deletedId = await db.products.add(
+        localProduct(ownerId, {
+          sku: `DELETED-${ownerId}`,
+          deletedAt: '2026-01-02T00:00:00.000Z',
+        }),
+      );
+
+      const active = await db.products
+        .where('ownerId')
+        .equals(ownerId)
+        .filter(isActiveProduct)
+        .toArray();
+
+      expect(active.map(product => product.id)).toEqual([activeId]);
+      expect(active.some(product => product.id === deletedId)).toBe(false);
+      expect(await db.products.get(deletedId)).toMatchObject({
+        deletedAt: '2026-01-02T00:00:00.000Z',
+      });
+    });
+
+    it('does not sync another account’s local product or accept its remote product', async () => {
+      const ownerId = nextOwnerId();
+      const otherOwnerId = nextOwnerId();
+      activeOwnerId = ownerId;
+      const otherLocalId = await db.products.add(
+        localProduct(otherOwnerId, { sku: `SKU-${otherOwnerId}` }),
+      );
+      const remoteProduct = {
+        ...localProduct(otherOwnerId),
+        id: 808,
+        userId: otherOwnerId,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        deletedAt: null,
+        costPrice: '1',
+        salePrice: '2',
+        imageUrl: null,
+      } as ServerProduct;
+      const fetchMock = installProductApi([remoteProduct]);
+
+      await expect(
+        syncPendingProducts(ownerId, 'token'),
+      ).rejects.toThrow('Producto remoto inválido.');
+      expect(await db.products.get(otherLocalId)).toMatchObject({
+        ownerId: otherOwnerId,
+        syncStatus: 'pending',
+      });
+      expect(
+        fetchMock.mock.calls.some(
+          ([input, init]) =>
+            String(input).endsWith('/products') &&
+            init?.method === 'POST',
+        ),
+      ).toBe(false);
+    });
 
   it('surfaces concurrent edits and does not silently overwrite the server version', async () => {
     const ownerId = nextOwnerId();

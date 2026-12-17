@@ -7,6 +7,7 @@ describe('AuthController', () => {
   let controller: AuthController;
   const authService = {
     register: vi.fn(),
+    login: vi.fn(),
     getProfile: vi.fn(),
     updateProfile: vi.fn(),
   };
@@ -45,12 +46,39 @@ describe('AuthController', () => {
 
     expect(turnstileService.verify).toHaveBeenCalledWith(
       body.turnstileToken,
+      'register',
     );
     expect(authService.register).toHaveBeenCalledWith(
       body.email,
       body.name,
       body.password,
       body.username,
+    );
+  });
+
+  it('validates a login CAPTCHA before checking credentials', async () => {
+    const body = {
+      identifier: 'person@example.com',
+      password: 'StrongPass1!',
+      turnstileToken: 'login-captcha',
+    };
+    const request = {
+      ip: '192.0.2.1',
+      get: vi.fn().mockReturnValue('FeriaPOS test'),
+    };
+    authService.login.mockResolvedValue({ accessToken: 'jwt' });
+
+    await controller.login(body, request as never);
+
+    expect(turnstileService.verify).toHaveBeenCalledWith(
+      body.turnstileToken,
+      'login',
+    );
+    expect(authService.login).toHaveBeenCalledWith(
+      body.identifier,
+      body.password,
+      request.ip,
+      'FeriaPOS test',
     );
   });
 

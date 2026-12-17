@@ -8,7 +8,6 @@ import { SuppliesManager } from './components/SuppliesManager';
 import { CategoriesManager } from './components/CategoriesManager';
 import { QuickPOS } from './components/QuickPOS';
 import { HolaPage } from './components/hola';
-import { CloudProductsView } from './components/CloudProductsView';
 import { AuthProvider } from './context/AuthContext';
 
 type Tab =
@@ -18,8 +17,7 @@ type Tab =
   | 'supplies'
   | 'categories'
   | 'bestsellers'
-  | 'reports'
-  | 'cloud';
+  | 'reports';
 
 const pageTitles: Record<Tab, string> = {
   inventory: 'Inventario',
@@ -29,7 +27,6 @@ const pageTitles: Record<Tab, string> = {
   categories: 'Ajustes',
   reports: 'Reportes',
   bestsellers: 'Best Sellers',
-  cloud: 'Productos en Neon',
 };
 
 function AppShell() {
@@ -118,26 +115,6 @@ function AppShell() {
 
       <main className="max-w-6xl mx-auto px-3 sm:px-4 py-4 sm:py-5 pb-24 md:pb-12 w-full overflow-x-hidden box-border">
 
-        <div className="flex justify-end mb-4">
-          <button
-            type="button"
-            onClick={() =>
-              setActiveTab(
-                activeTab === 'cloud' ? 'inventory' : 'cloud',
-              )
-            }
-            className="rounded-xl px-4 py-2 text-sm font-bold border"
-            style={{
-              backgroundColor: 'var(--accent)',
-              color: '#ffffff',
-            }}
-          >
-            {activeTab === 'cloud'
-              ? 'Volver al inventario'
-              : '☁️ Productos en Neon'}
-          </button>
-        </div>
-
         {activeTab === 'inventory' && <InventoryView />}
 
         {activeTab === 'pos' && <QuickPOS />}
@@ -153,8 +130,6 @@ function AppShell() {
         {activeTab === 'supplies' && <SuppliesManager />}
 
         {activeTab === 'categories' && <CategoriesManager />}
-
-        {activeTab === 'cloud' && <CloudProductsView />}
 
         {activeTab === 'bestsellers' && (
           <div className="p-8 text-center font-bold space-y-4">

@@ -125,4 +125,20 @@ describe('UsersService', () => {
     );
     expect(userRepository.findOne).not.toHaveBeenCalled();
   });
+
+  it('increments attempts atomically and applies the three-failure 15-minute lock', async () => {
+    vi.mocked(userRepository.query).mockResolvedValue([]);
+    vi.mocked(userRepository.findOne).mockResolvedValue(null);
+
+    await service.registerFailedLogin(17);
+
+    const [query, parameters] = vi.mocked(
+      userRepository.query,
+    ).mock.calls[0];
+    expect(query).toContain('"failedLoginAttempts" + 1');
+    expect(query).toContain('>= 3');
+    expect(query).toContain("INTERVAL '15 minutes'");
+    expect(query).toContain('"lockedUntil" <= NOW()');
+    expect(parameters).toEqual([17]);
+  });
 });

@@ -19,11 +19,18 @@ export class AuthController {
   @Post('register') @ApiOperation({ summary: 'Registrar un nuevo usuario' }) @ApiBody({ type: RegisterDto })
   @ApiResponse({ status: 201, description: 'Usuario registrado correctamente.' })
   async register(@Body() body: RegisterDto) {
-    await this.turnstileService.verify(body.turnstileToken);
+    await this.turnstileService.verify(
+      body.turnstileToken,
+      'register',
+    );
     return this.authService.register(body.email, body.name, body.password, body.username);
   }
   @Post('login') @HttpCode(HttpStatus.OK) @ApiOperation({ summary: 'Iniciar sesión' }) @ApiBody({ type: LoginDto })
   async login(@Body() body: LoginDto, @Req() req: Request) {
+    await this.turnstileService.verify(
+      body.turnstileToken,
+      'login',
+    );
     const { ip, browser } = metadata(req);
     return this.authService.login(body.identifier, body.password, ip, browser);
   }

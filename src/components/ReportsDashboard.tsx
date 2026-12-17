@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import { useAuth } from '../context/AuthContext';
 import type { Sale } from '../types';
+import { isActiveProduct } from '../utils/productVisibility';
 import { BarChart3, FileDown, CalendarDays, TrendingUp, ShoppingBag, Package } from 'lucide-react';
 
 const money = (value: number) => `Bs ${value.toFixed(2)}`;
@@ -40,7 +41,13 @@ export function ReportsDashboard() {
     [ownerId],
   );
   const products = useLiveQuery(
-    () => ownerId === undefined ? db.products.limit(0).toArray() : db.products.where('ownerId').equals(ownerId).toArray(),
+    () => ownerId === undefined
+      ? db.products.limit(0).toArray()
+      : db.products
+        .where('ownerId')
+        .equals(ownerId)
+        .filter(isActiveProduct)
+        .toArray(),
     [ownerId],
   );
 

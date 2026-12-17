@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import type { Product, CartItem } from '../types';
+import { isActiveProduct } from '../utils/productVisibility';
 import { ScannerModal } from './ScannerModal';
 import { VisualSearchModal } from './VisualSearchModal';
 import { ProductAttributeFilters, matchesAttributeFilters } from './ProductAttributeFilters';
@@ -41,7 +42,7 @@ export const QuickPOS: React.FC = () => {
         : db.products
             .where('ownerId')
             .equals(ownerId)
-            .filter(product => !product.deletedAt)
+            .filter(isActiveProduct)
             .toArray(),
     [ownerId]
   ) ?? [];
@@ -64,7 +65,7 @@ export const QuickPOS: React.FC = () => {
     if (
       ownerId === undefined ||
       product.ownerId !== ownerId ||
-      product.deletedAt
+      !isActiveProduct(product)
     ) {
       alert('Este producto no pertenece a la cuenta activa.');
       return;
@@ -123,7 +124,7 @@ export const QuickPOS: React.FC = () => {
     const product = await db.products
       .where('[ownerId+sku]')
       .equals([ownerId, sku.trim()])
-      .filter(item => !item.deletedAt)
+      .filter(isActiveProduct)
       .first();
 
     if (product) {
@@ -182,7 +183,7 @@ export const QuickPOS: React.FC = () => {
           if (
             !product ||
             product.ownerId !== saleOwnerId ||
-            product.deletedAt
+            !isActiveProduct(product)
           ) {
             throw new Error(
               `Producto "${item.product.name}" no autorizado para esta cuenta.`

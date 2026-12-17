@@ -316,14 +316,14 @@ async function mergeRemoteProducts(
 
       if (existing.syncStatus === 'pending') {
         if (
-          existing.serverId == null &&
           JSON.stringify(payloadOf(existing)) ===
-            JSON.stringify(payloadFromServer(server))
+          JSON.stringify(payloadFromServer(server))
         ) {
-          await db.products.update(
-            existing.id!,
+          const data = preserveLocalImage(
             localFromServer(server, ownerId),
+            existing,
           );
+          await db.products.update(existing.id!, data);
           result.updated++;
           return;
         }
@@ -594,24 +594,49 @@ export async function syncPendingProducts(
             latest.syncId !== syncId
           ) return;
 
-          if (current.deletedAt) {
-            await db.products.update(item.id!, {
-              serverId: saved.id,
-              serverUpdatedAt: saved.updatedAt,
-              deletedAt: saved.deletedAt,
-              syncStatus: 'synced',
-            });
-            return;
+          if (
+            latest.serverId != null &&
+            latest.serverId !== saved.id
+          ) {
+            throw new Error(
+              'El producto quedó asociado a otro registro remoto durante la sincronización.',
+            );
           }
 
-          const unchanged =
+          const localStateUnchanged =
             JSON.stringify(payloadOf(latest)) ===
-            JSON.stringify(payloadOf(current));
+              JSON.stringify(payloadOf(current)) &&
+            latest.updatedAt === current.updatedAt &&
+            (latest.deletedAt ?? null) ===
+              (current.deletedAt ?? null);
+          const remoteVersionUnchanged =
+            latest.serverUpdatedAt === current.serverUpdatedAt ||
+            latest.serverUpdatedAt === saved.updatedAt;
+
+          if (!remoteVersionUnchanged) {
+            throw new Error(
+              'Otra sincronización actualizó este producto. Vuelve a sincronizar para resolver el conflicto.',
+            );
+          }
+
+          const preservePending =
+            !localStateUnchanged ||
+            latest.syncStatus === 'error';
+
           await db.products.update(item.id!, {
             serverId: saved.id,
             serverUpdatedAt: saved.updatedAt,
-            updatedAt: unchanged ? saved.updatedAt : latest.updatedAt,
-            syncStatus: unchanged ? 'synced' : 'pending',
+            ...(current.deletedAt && saved.deletedAt
+              ? { deletedAt: saved.deletedAt }
+              : {}),
+            ...(!preservePending
+              ? { updatedAt: saved.updatedAt }
+              : {}),
+            syncStatus: preservePending
+              ? latest.syncStatus === 'error'
+                ? 'error'
+                : 'pending'
+              : 'synced',
           });
         });
 

@@ -27,8 +27,7 @@ type NavbarTab =
   | 'supplies'
   | 'categories'
   | 'reports'
-  | 'bestsellers'
-  | 'cloud';
+  | 'bestsellers';
 
 interface Props {
   activeTab: NavbarTab;
@@ -40,6 +39,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
   // Estado para el modal de Login y usuario
 
   const [isLoginOpen, setIsLoginOpen] = useState(false);
+  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
 
   const {
     user,
@@ -59,6 +59,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
   };
 
   const handleLogout = async () => {
+    setIsUserMenuOpen(false);
     await logout();
   };
 
@@ -133,13 +134,13 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
   return (
     <>
       <header
-        className="border-b sticky top-0 z-40 w-full transition-colors duration-200 backdrop-blur-md overflow-hidden"
+        className="border-b sticky top-0 z-40 w-full transition-colors duration-200 backdrop-blur-md"
         style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-card)' }}
       >
-        <div className="max-w-6xl mx-auto px-3 sm:px-4 flex justify-between items-center h-14 sm:h-16 w-full">
+        <div className="max-w-6xl mx-auto px-2 sm:px-4 flex justify-between items-center h-14 sm:h-16 w-full">
 
           {/* 1. Logo y Nombre de la Marca */}
-          <div className="flex items-center gap-2 shrink-0 min-w-0 pr-2">
+          <div className="flex items-center gap-1 sm:gap-2 shrink min-w-0 pr-1 sm:pr-2">
             {brandLogo ? (
               <img
                 src={brandLogo}
@@ -151,7 +152,7 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
               <span className="text-xl sm:text-2xl select-none shrink-0">🎨</span>
             )}
             <h1
-              className="font-extrabold text-base sm:text-xl tracking-tight truncate max-w-[110px] sm:max-w-[200px]"
+              className="font-extrabold text-base sm:text-xl tracking-tight truncate max-w-[72px] sm:max-w-[200px]"
               style={{ color: 'var(--accent)' }}
               title={brandName || 'FeriaPOS'}
             >
@@ -160,18 +161,18 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
           </div>
 
           {/* 2. Selector de Temas + Menú Escritorio + Usuario / Login */}
-          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-0.5 sm:gap-3 shrink-0">
 
             {/* Selector de Temas */}
             <div
-              className="flex items-center gap-1 rounded-xl sm:rounded-2xl px-2 py-1 border transition-colors"
+              className="flex items-center gap-0.5 sm:gap-1 rounded-xl sm:rounded-2xl px-1 sm:px-2 py-1 border transition-colors"
               style={{ borderColor: 'var(--border-card)', backgroundColor: 'var(--bg-main)' }}
             >
               <Palette size={13} className="shrink-0" style={{ color: 'var(--text-muted)' }} />
               <select
                 value={theme}
                 onChange={(e) => setTheme(e.target.value)}
-                className="text-[11px] sm:text-xs font-bold outline-none cursor-pointer max-w-[80px] sm:max-w-none transition-colors border-0"
+                className="text-[10px] sm:text-xs font-bold outline-none cursor-pointer max-w-[64px] sm:max-w-none transition-colors border-0"
                 style={{ backgroundColor: 'transparent', color: 'var(--text-primary)' }}
               >
                 <option value="sakura" style={optionStyle}>🌸 Sakura</option>
@@ -216,32 +217,92 @@ export const Navbar: React.FC<Props> = ({ activeTab, setActiveTab }) => {
             {/* Estado de Usuario / Botón de Iniciar Sesión */}
             <div className="border-l pl-2 sm:pl-3" style={{ borderColor: 'var(--border-card)' }}>
               {currentUser ? (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setIsAccountSettingsOpen(true)}
-                    title="Mi cuenta"
-                    aria-label="Mi cuenta"
-                    className="p-1.5 rounded-xl hover:opacity-75 cursor-pointer transition"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    <Settings size={15} />
-                  </button>
-                  <span
-                    className="text-[11px] font-bold px-2 py-1 rounded-xl flex items-center gap-1 truncate max-w-[120px] sm:max-w-[160px]"
-                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                    title={currentUser}
-                  >
-                    <User size={13} /> {currentUser.split('@')[0]}
-                  </span>
-                  <button
-                    onClick={handleLogout}
-                    title="Cerrar Sesión"
-                    className="p-1.5 rounded-xl text-red-500 hover:bg-red-500/10 cursor-pointer transition"
-                  >
-                    <LogOut size={15} />
-                  </button>
-                </div>
+                <>
+                  <div className="hidden sm:flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setIsAccountSettingsOpen(true)}
+                      title="Mi cuenta"
+                      aria-label="Mi cuenta"
+                      className="p-1.5 rounded-xl hover:opacity-75 cursor-pointer transition"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      <Settings size={15} />
+                    </button>
+                    <span
+                      className="text-[11px] font-bold px-2 py-1 rounded-xl flex items-center gap-1 truncate max-w-[120px] lg:max-w-[160px]"
+                      style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                      title={currentUser}
+                    >
+                      <User size={13} /> {currentUser.split('@')[0]}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      title="Cerrar Sesión"
+                      aria-label="Cerrar sesión"
+                      className="p-1.5 rounded-xl text-red-500 hover:bg-red-500/10 cursor-pointer transition"
+                    >
+                      <LogOut size={15} />
+                    </button>
+                  </div>
+                  <div className="relative sm:hidden">
+                    <button
+                      type="button"
+                      onClick={() => setIsUserMenuOpen(open => !open)}
+                      aria-label="Abrir menú de usuario"
+                      aria-expanded={isUserMenuOpen}
+                      aria-controls="mobile-user-menu"
+                      title={currentUser}
+                      className="flex items-center gap-1 max-w-[92px] rounded-xl px-1.5 py-1 text-[10px] font-bold"
+                      style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                    >
+                      <User size={13} className="shrink-0" />
+                      <span className="truncate">
+                        {currentUser.split('@')[0]}
+                      </span>
+                    </button>
+                    {isUserMenuOpen && (
+                      <div
+                        id="mobile-user-menu"
+                        role="menu"
+                        className="absolute right-0 top-full z-50 mt-2 w-56 max-w-[calc(100vw-1rem)] rounded-xl border p-2 shadow-xl"
+                        style={{
+                          backgroundColor: 'var(--bg-card)',
+                          borderColor: 'var(--border-card)',
+                        }}
+                      >
+                        <p
+                          className="truncate px-2 py-2 text-xs"
+                          title={currentUser}
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {currentUser}
+                        </p>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setIsUserMenuOpen(false);
+                            setIsAccountSettingsOpen(true);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          <Settings size={15} /> Mi cuenta
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={handleLogout}
+                          className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm text-red-500"
+                        >
+                          <LogOut size={15} /> Cerrar sesión
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
               ) : (
                 <button
                   onClick={() => setIsLoginOpen(true)}
